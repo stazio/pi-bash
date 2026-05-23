@@ -40,6 +40,8 @@ interface BackgroundTask {
 
 // Per-task cursor: last number of bytes returned to the caller
 const lastLogPosition = new Map<string, number>();
+// Task IDs dismissed by bash2_tasks (survive reload)
+const dismissedIds = new Set<string>();
 
 let tasks = new Map<string, BackgroundTask>();
 let taskIdCounter = 0;
@@ -90,13 +92,7 @@ function persistTasks(pi: ExtensionAPI) {
 		stderr: t.stderr,
 	}));
 	pi.appendEntry("bash2-tasks", data);
-}
-
-/** Restore tasks from session entries, re-attach to live PIDs */
-function restoreTasks(pi: ExtensionAPI, ctxCwd: string) {
-	const entries = [];
-	// Read from session if available (passed via closure)
-	return entries;
+	pi.appendEntry("bash2-dismissed", Array.from(dismissedIds));
 }
 
 export default function (pi: ExtensionAPI) {
@@ -125,8 +121,21 @@ export default function (pi: ExtensionAPI) {
 
 		tasks.clear();
 		lastLogPosition.clear();
+		dismissedIds.clear();
+
+		// Restore dismissed IDs
+		for (const entry of branchEntries) {
+			if (entry.type === "custom" && entry.customType === "bash2-dismissed" && entry.data) {
+				const data = entry.data as string[];
+				if (Array.isArray(data)) {
+					for (const id of data) dismissedIds.add(id);
+				}
+			}
+		}
 
 		for (const t of savedData) {
+			// Skip dismissed tasks
+			if (dismissedIds.has(t.id)) continue;
 			// Only re-attach if process is still alive
 			if (t.exitCode === null && isProcessAlive(t.pid)) {
 				// Re-attach by spawning a new reference to the PID
@@ -336,10 +345,12 @@ export default function (pi: ExtensionAPI) {
 			for (const [id, task] of tasks) {
 				if (task.exitCode !== null) {
 					completed.push(task);
+					dismissedIds.add(id);
 					tasks.delete(id);
 					lastLogPosition.delete(id);
 				}
 			}
+			persistTasks(pi);
 
 			if (tasks.size === 0 && completed.length === 0) {
 				return {
