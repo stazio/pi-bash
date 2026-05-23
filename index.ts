@@ -285,9 +285,11 @@ export default function (pi: ExtensionAPI) {
 
 				// Wait up to timeout seconds, but return early if task completes
 				const deadline = Date.now() + clampedTimeout * 1000;
-				while (task.exitCode === null && Date.now() < deadline) {
+				while (task.exitCode === null && isProcessAlive(task.pid) && Date.now() < deadline) {
 					await new Promise((r) => setTimeout(r, 500));
 				}
+				// Give exit handler a moment to fire
+				if (task.exitCode === null) await new Promise((r) => setTimeout(r, 200));
 
 				// If already done, return like a foreground command
 				if (task.exitCode !== null) {
