@@ -555,7 +555,8 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			if (task.exitCode !== null) {
-				// Already done
+				// Already done — remove so deferred notification is suppressed
+				tasks.delete(task_id);
 				const fullOutput = await readFile(task.outputFile, "utf-8");
 				const { output } = truncateOutput(fullOutput);
 				return {
@@ -589,6 +590,7 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			if (task.exitCode !== null) {
+				tasks.delete(task_id); // remove so deferred notification is suppressed
 				const fullOutput = await readFile(task.outputFile, "utf-8");
 				const { output } = truncateOutput(fullOutput);
 				return {
