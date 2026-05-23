@@ -18,7 +18,8 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { Text } from "@earendil-works/pi-tui";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -33,8 +34,7 @@ interface BackgroundTask {
 	startedAt: number;
 	exitCode: number | null;
 	signal: string | null;
-	stdout: string;
-	stderr: string;
+	outputFile: string; // path to output file
 	process: ChildProcess | null; // not serialized, set on re-attach
 }
 
@@ -88,8 +88,7 @@ function persistTasks(pi: ExtensionAPI) {
 		startedAt: t.startedAt,
 		exitCode: t.exitCode,
 		signal: t.signal,
-		stdout: t.stdout,
-		stderr: t.stderr,
+		outputFile: t.outputFile,
 	}));
 	pi.appendEntry("bash2-tasks", data);
 	pi.appendEntry("bash2-dismissed", Array.from(dismissedIds));
@@ -106,8 +105,7 @@ export default function (pi: ExtensionAPI) {
 			startedAt: number;
 			exitCode: number | null;
 			signal: string | null;
-			stdout: string;
-			stderr: string;
+			outputFile: string;
 		}> = [];
 
 		for (const entry of branchEntries) {
@@ -155,12 +153,17 @@ export default function (pi: ExtensionAPI) {
 					startedAt: t.startedAt,
 					exitCode: t.exitCode,
 					signal: t.signal,
-					stdout: t.stdout,
-					stderr: t.stderr,
+					outputFile: t.outputFile,
 					process: null,
 				};
 				tasks.set(t.id, task);
-				lastLogPosition.set(t.id, t.stdout.length + t.stderr.length);
+				// Read file size for log cursor
+				try {
+					const content = await readFile(t.outputFile, "utf-8");
+					lastLogPosition.set(t.id, content.length);
+				} catch {
+					lastLogPosition.set(t.id, 0);
+				}
 			} else if (t.exitCode !== null) {
 				// Completed task — restore for reference
 				const task: BackgroundTask = {
@@ -170,12 +173,16 @@ export default function (pi: ExtensionAPI) {
 					startedAt: t.startedAt,
 					exitCode: t.exitCode,
 					signal: t.signal,
-					stdout: t.stdout,
-					stderr: t.stderr,
+					outputFile: t.outputFile,
 					process: null,
 				};
 				tasks.set(t.id, task);
-				lastLogPosition.set(t.id, t.stdout.length + t.stderr.length);
+				try {
+					const content = await readFile(t.outputFile, "utf-8");
+					lastLogPosition.set(t.id, content.length);
+				} catch {
+					lastLogPosition.set(t.id, 0);
+				}
 			}
 			// Dead running task (exitCode null but PID gone) — discard
 		}
@@ -227,6 +234,10 @@ export default function (pi: ExtensionAPI) {
 				const clampedTimeout = Math.max(1, Math.min(15, timeout));
 				// Spawn background task
 				const id = nextId();
+				const tmpDir = await mkdtemp(join(tmpdir(), "pi-bash-"));
+				const outputFile = join(tmpDir, "output.log");
+				const stream = createWriteStream(outputFile);
+
 				const proc = spawn("bash", ["-c", command], {
 					cwd: ctx.cwd,
 					stdio: ["ignore", "pipe", "pipe"],
@@ -242,22 +253,19 @@ export default function (pi: ExtensionAPI) {
 					startedAt: Date.now(),
 					exitCode: null,
 					signal: null,
-					stdout: "",
-					stderr: "",
+					outputFile,
 					process: proc,
 				};
 
-				// Capture output
-				proc.stdout?.on("data", (chunk: Buffer) => {
-					task.stdout += chunk.toString();
-				});
-				proc.stderr?.on("data", (chunk: Buffer) => {
-					task.stderr += chunk.toString();
-				});
+				// Stream output to file
+				proc.stdout?.pipe(stream);
+				proc.stderr?.pipe(stream);
+
 				proc.on("exit", (code, sig) => {
 					task.exitCode = code;
 					task.signal = sig ?? null;
 					task.process = null;
+					stream.end();
 					persistTasks(pi);
 
 					// Notify agent
@@ -280,7 +288,7 @@ export default function (pi: ExtensionAPI) {
 
 				// If already done, return like a foreground command
 				if (task.exitCode !== null) {
-					const fullOutput = task.stdout + task.stderr;
+					const fullOutput = await readFile(outputFile, "utf-8");
 					const { output } = truncateOutput(fullOutput);
 					return {
 						content: [{ type: "text", text: output }],
@@ -288,20 +296,22 @@ export default function (pi: ExtensionAPI) {
 					};
 				}
 
-				const initialOutput = (task.stdout || task.stderr || "").trim();
+				// Read output so far from file
+				const fileContent = await readFile(outputFile, "utf-8");
+				const initialOutput = fileContent.trim();
 
 				// Advance log cursor past initial output so bash2_logs doesn't repeat it
-				lastLogPosition.set(id, task.stdout.length + task.stderr.length);
+				lastLogPosition.set(id, fileContent.length);
 
-				let responseText = `Background task started: ${id}\nCommand: ${command}\nPID: ${proc.pid}\n\nStill running`;
+				let responseText = `Background task started: ${id}\nCommand: ${command}\nPID: ${proc.pid}\nOutput file: ${outputFile}\n\nStill running`;
 				if (initialOutput) {
 					responseText += `\n\nOutput so far:\n${initialOutput}`;
-				}
+					}
 				responseText += `\n\nUse bash2_logs to check output, bash2_wait to wait for completion, bash2_kill to stop it.`;
 
 				return {
 					content: [{ type: "text", text: responseText }],
-					details: { task_id: id, pid: proc.pid },
+					details: { task_id: id, pid: proc.pid, outputFile },
 				};
 			}
 
@@ -358,6 +368,8 @@ export default function (pi: ExtensionAPI) {
 					dismissedIds.add(id);
 					tasks.delete(id);
 					lastLogPosition.delete(id);
+					// Clean up output file
+					try { await rm(task.outputFile, { recursive: true, force: true }); } catch {}
 				}
 			}
 			persistTasks(pi);
@@ -418,7 +430,7 @@ export default function (pi: ExtensionAPI) {
 				};
 			}
 
-			const fullOutput = task.stdout + task.stderr;
+			const fullOutput = await readFile(task.outputFile, "utf-8");
 			const pos = lastLogPosition.get(task_id) ?? 0;
 
 			let output: string;
@@ -441,7 +453,7 @@ export default function (pi: ExtensionAPI) {
 				content: [
 					{
 						type: "text",
-						text: `[${task_id}] (${status})\n${output}`,
+						text: `[${task_id}] (${status})\nOutput file: ${task.outputFile}\n${output}`,
 					},
 				],
 				details: { task_id, status, hasMore: task.exitCode === null },
@@ -538,15 +550,16 @@ export default function (pi: ExtensionAPI) {
 
 			if (task.exitCode !== null) {
 				// Already done
-				const { output } = truncateOutput(task.stdout + task.stderr);
+				const fullOutput = await readFile(task.outputFile, "utf-8");
+				const { output } = truncateOutput(fullOutput);
 				return {
 					content: [
 						{
 							type: "text",
-							text: `[${task_id}] Completed (exit ${task.exitCode})\nCommand: ${task.command}\n${output}`,
+							text: `[${task_id}] Completed (exit ${task.exitCode})\nCommand: ${task.command}\nOutput file: ${task.outputFile}\n${output}`,
 						},
 					],
-					details: { task_id, exitCode: task.exitCode },
+					details: { task_id, exitCode: task.exitCode, outputFile: task.outputFile },
 				};
 			}
 
@@ -570,30 +583,31 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			if (task.exitCode !== null) {
-				const { output } = truncateOutput(task.stdout + task.stderr);
+				const fullOutput = await readFile(task.outputFile, "utf-8");
+				const { output } = truncateOutput(fullOutput);
 				return {
 					content: [
 						{
 							type: "text",
-							text: `[${task_id}] Completed (exit ${task.exitCode})\nCommand: ${task.command}\n${output}`,
+							text: `[${task_id}] Completed (exit ${task.exitCode})\nCommand: ${task.command}\nOutput file: ${task.outputFile}\n${output}`,
 						},
 					],
-					details: { task_id, exitCode: task.exitCode },
+					details: { task_id, exitCode: task.exitCode, outputFile: task.outputFile },
 				};
 			}
 
 			// Still running after 15s — return what we have
-			const currentOutput = task.stdout + task.stderr;
+			const currentOutput = await readFile(task.outputFile, "utf-8");
 			const { output } = truncateOutput(currentOutput);
 
 			return {
 				content: [
 					{
 						type: "text",
-						text: `[${task_id}] Still running (PID ${task.pid})\nCommand: ${task.command}\n\nOutput so far:\n${output}\n\nCall bash2_wait again later or use bash2_logs to check progress.`,
+						text: `[${task_id}] Still running (PID ${task.pid})\nCommand: ${task.command}\nOutput file: ${task.outputFile}\n\nOutput so far:\n${output}\n\nCall bash2_wait again later or use bash2_logs to check progress.`,
 					},
 				],
-				details: { task_id, stillRunning: true },
+				details: { task_id, stillRunning: true, outputFile: task.outputFile },
 			};
 		},
 
