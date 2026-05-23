@@ -266,12 +266,17 @@ export default function (pi: ExtensionAPI) {
 				proc.stdout?.on("data", (chunk: Buffer) => { bufferedOutput += chunk.toString(); updateUI(); });
 				proc.stderr?.on("data", (chunk: Buffer) => { bufferedOutput += chunk.toString(); updateUI(); });
 
+				let returnedInline = false;
+
 				proc.on("exit", (code, sig) => {
 					task.exitCode = code;
 					task.signal = sig ?? null;
 					task.process = null;
 					stream.end();
 					persistTasks(pi);
+
+					// Only notify if we didn't already return inline
+					if (returnedInline) return;
 
 					// Notify agent
 					pi.sendMessage(
@@ -299,6 +304,7 @@ export default function (pi: ExtensionAPI) {
 
 				// If already done, return like a foreground command
 				if (task.exitCode !== null) {
+					returnedInline = true;
 					const fullOutput = await readFile(outputFile, "utf-8");
 					const { output } = truncateOutput(fullOutput);
 					return {
