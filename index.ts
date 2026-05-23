@@ -301,15 +301,17 @@ export default function (pi: ExtensionAPI) {
 		parameters: Type.Object({}),
 
 		async execute() {
-			// Remove completed tasks
+			// Collect and remove completed tasks
+			const completed: BackgroundTask[] = [];
 			for (const [id, task] of tasks) {
 				if (task.exitCode !== null) {
+					completed.push(task);
 					tasks.delete(id);
 					lastLogPosition.delete(id);
 				}
 			}
 
-			if (tasks.size === 0) {
+			if (tasks.size === 0 && completed.length === 0) {
 				return {
 					content: [{ type: "text", text: "No background tasks." }],
 					details: {},
@@ -317,6 +319,12 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			const lines: string[] = ["Background tasks:"];
+			for (const task of completed) {
+				const elapsed = ((Date.now() - task.startedAt) / 1000).toFixed(1);
+				const status = `done (exit ${task.exitCode}${task.signal ? ", signal " + task.signal : ""})`;
+				const cmdPreview = task.command.length > 60 ? task.command.slice(0, 60) + "…" : task.command;
+				lines.push(`${task.id} | ${status} | ${elapsed}s | ${cmdPreview} [removed]`);
+			}
 			for (const task of tasks.values()) {
 				const elapsed = ((Date.now() - task.startedAt) / 1000).toFixed(1);
 				const status = task.exitCode !== null ? `done (exit ${task.exitCode}${task.signal ? ", signal " + task.signal : ""})` : `running (PID ${task.pid})`;
