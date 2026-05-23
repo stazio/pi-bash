@@ -257,16 +257,14 @@ export default function (pi: ExtensionAPI) {
 					process: proc,
 				};
 
-				// Stream output to file and update UI
+				// Stream output to file and update UI in real-time
 				proc.stdout?.pipe(stream);
 				proc.stderr?.pipe(stream);
 
-				// Stream output to UI as it arrives
-				const updateInterval = setInterval(() => {
-					readFile(outputFile, "utf-8").then((content) => {
-						onUpdate?.({ content: [{ type: "text", text: content }] });
-					}).catch(() => {});
-				}, 500);
+				let bufferedOutput = "";
+				const updateUI = () => onUpdate?.({ content: [{ type: "text", text: bufferedOutput }] });
+				proc.stdout?.on("data", (chunk: Buffer) => { bufferedOutput += chunk.toString(); updateUI(); });
+				proc.stderr?.on("data", (chunk: Buffer) => { bufferedOutput += chunk.toString(); updateUI(); });
 
 				proc.on("exit", (code, sig) => {
 					task.exitCode = code;
@@ -292,16 +290,12 @@ export default function (pi: ExtensionAPI) {
 
 				// Wait up to timeout seconds, but return early if task completes
 				const onExit = new Promise<void>((resolve) => {
-					proc.once("exit", () => {
-						clearInterval(updateInterval);
-						resolve();
-					});
+					proc.once("exit", () => resolve());
 				});
 				await Promise.race([
 					onExit,
 					new Promise((r) => setTimeout(r, clampedTimeout * 1000)),
 				]);
-				clearInterval(updateInterval);
 
 				// If already done, return like a foreground command
 				if (task.exitCode !== null) {
