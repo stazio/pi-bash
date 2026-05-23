@@ -35,6 +35,7 @@ interface BackgroundTask {
 	exitCode: number | null;
 	signal: string | null;
 	outputFile: string; // path to output file
+	notified: boolean; // true if completion notification was sent
 	process: ChildProcess | null; // not serialized, set on re-attach
 }
 
@@ -154,6 +155,7 @@ export default function (pi: ExtensionAPI) {
 					exitCode: t.exitCode,
 					signal: t.signal,
 					outputFile: t.outputFile,
+					notified: false,
 					process: null,
 				};
 				tasks.set(t.id, task);
@@ -174,6 +176,7 @@ export default function (pi: ExtensionAPI) {
 					exitCode: t.exitCode,
 					signal: t.signal,
 					outputFile: t.outputFile,
+					notified: false,
 					process: null,
 				};
 				tasks.set(t.id, task);
@@ -254,6 +257,7 @@ export default function (pi: ExtensionAPI) {
 					exitCode: null,
 					signal: null,
 					outputFile,
+					notified: false,
 					process: proc,
 				};
 
@@ -306,15 +310,20 @@ export default function (pi: ExtensionAPI) {
 				lastLogPosition.set(id, fileContent.length);
 
 				// Task is running in background — notify when it completes
-				proc.once("exit", (code, sig) => {
-					pi.sendMessage(
-						{
-							customType: "bash2-notification",
-							content: `Background task ${id} ("${command.slice(0, 80)}") finished with exit code ${code ?? "signal " + sig}. Output: ${outputFile}`,
-							display: true,
-						},
-						{ deliverAs: "steer", triggerTurn: false },
-					);
+				// Defer to let bash2_wait claim the result first
+				proc.once("exit", () => {
+					setTimeout(() => {
+						if (task.notified) return;
+						task.notified = true;
+						pi.sendMessage(
+							{
+								customType: "bash2-notification",
+								content: `Background task ${id} ("${command.slice(0, 80)}") finished with exit code ${task.exitCode ?? "signal " + task.signal}. Output: ${outputFile}`,
+								display: true,
+							},
+							{ deliverAs: "steer", triggerTurn: false },
+						);
+					}, 1000);
 				});
 
 				let responseText = `Background task started: ${id}\nCommand: ${command}\nPID: ${proc.pid}\nOutput file: ${outputFile}\n\nStill running`;
@@ -552,7 +561,8 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			if (task.exitCode !== null) {
-				// Already done — mark so deferred notification is suppressed
+				// Already done — suppress deferred notification
+				task.notified = true;
 				const fullOutput = await readFile(task.outputFile, "utf-8");
 				const { output } = truncateOutput(fullOutput);
 				return {
@@ -586,6 +596,7 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			if (task.exitCode !== null) {
+				task.notified = true; // suppress deferred notification
 				const fullOutput = await readFile(task.outputFile, "utf-8");
 				const { output } = truncateOutput(fullOutput);
 				return {
