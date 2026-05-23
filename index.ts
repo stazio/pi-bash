@@ -213,7 +213,7 @@ export default function (pi: ExtensionAPI) {
 			const { command, timeout } = params;
 
 			if (timeout !== undefined) {
-				timeout = Math.max(1, Math.min(15, timeout));
+				const clampedTimeout = Math.max(1, Math.min(15, timeout));
 				// Spawn background task
 				const id = nextId();
 				const proc = spawn("bash", ["-c", command], {
