@@ -429,7 +429,7 @@ export default function (pi: ExtensionAPI) {
 
 			const fullOutput = await readFile(task.outputFile, "utf-8");
 			const pos = lastLogPosition.get(task_id) ?? 0;
-			const output = fullOutput.slice(pos);
+			let output = fullOutput.slice(pos);
 			lastLogPosition.set(task_id, fullOutput.length);
 
 			if (!output) {
