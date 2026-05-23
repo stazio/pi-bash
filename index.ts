@@ -411,23 +411,13 @@ export default function (pi: ExtensionAPI) {
 		name: "bash2_logs",
 		label: "Bash2 Logs",
 		description:
-			"Get output from a background task. By default returns only new output since the last call. Use offset/limit to read specific line ranges (1-indexed). Use sinceLast=false to get all output.",
+			"Get new output from a background task since the last call. For reading specific line ranges, use the read tool on the output file.",
 		parameters: Type.Object({
 			task_id: Type.String({ description: "Task ID (from bash2 or bash2_tasks)" }),
-			offset: Type.Optional(
-				Type.Number({ description: "Line number to start reading from (1-indexed)" }),
-			),
-			limit: Type.Optional(
-				Type.Number({ description: "Maximum number of lines to read" }),
-			),
-			sinceLast: Type.Optional(
-				Type.Boolean({ description: "Only return output since last call. Default: true, ignored when offset is set" }),
-			),
 		}),
 
 		async execute(_toolCallId, params) {
-			const { task_id, offset, limit, sinceLast } = params;
-			const useSinceLast = offset === undefined && (sinceLast ?? true);
+			const { task_id } = params;
 			const task = tasks.get(task_id);
 
 			if (!task) {
@@ -438,27 +428,12 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			const fullOutput = await readFile(task.outputFile, "utf-8");
-			const allLines = fullOutput.split("\n");
-
-			let outputLines: string[];
-			if (offset !== undefined) {
-				// Explicit line range
-				const start = Math.max(0, offset - 1);
-				const end = limit !== undefined ? start + limit : allLines.length;
-				outputLines = allLines.slice(start, end);
-			} else if (useSinceLast) {
-				const pos = lastLogPosition.get(task_id) ?? 0;
-				const newContent = fullOutput.slice(pos);
-				outputLines = newContent.split("\n");
-				lastLogPosition.set(task_id, fullOutput.length);
-			} else {
-				outputLines = allLines;
-			}
-
-			let output = outputLines.join("\n");
+			const pos = lastLogPosition.get(task_id) ?? 0;
+			const output = fullOutput.slice(pos);
+			lastLogPosition.set(task_id, fullOutput.length);
 
 			if (!output) {
-				output = sinceLast ? "(no new output)" : "(no output yet)";
+				output = "(no new output)";
 			}
 
 			const status = task.exitCode !== null ? `done (exit ${task.exitCode})` : "running";
