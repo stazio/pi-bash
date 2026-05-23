@@ -370,6 +370,18 @@ export default function (pi: ExtensionAPI) {
 				details: { count: tasks.size },
 			};
 		},
+
+		renderCall(_args, theme) {
+			return new Text(theme.fg("toolTitle", theme.bold("tasks")), 0, 0);
+		},
+
+		renderResult(result, { isPartial }, theme) {
+			if (isPartial) return new Text(theme.fg("warning", "Loading..."), 0, 0);
+			const content = result.content?.[0];
+			const text = content?.type === "text" ? content.text : "";
+			const lines = text.split("\n").length - 1; // minus header
+			return new Text(theme.fg("success", `${lines} task(s)`), 0, 0);
+		},
 	});
 
 	// ---- bash2_logs ----
@@ -424,6 +436,18 @@ export default function (pi: ExtensionAPI) {
 				],
 				details: { task_id, status, hasMore: task.exitCode === null },
 			};
+		},
+
+		renderCall(args, theme) {
+			return new Text(theme.fg("toolTitle", theme.bold("logs ")) + theme.fg("accent", args.task_id), 0, 0);
+		},
+
+		renderResult(result, { isPartial }, theme) {
+			if (isPartial) return new Text(theme.fg("warning", "Loading..."), 0, 0);
+			const content = result.content?.[0];
+			const text = content?.type === "text" ? content.text : "";
+			const lines = text.split("\n").length - 1;
+			return new Text(theme.fg("success", `${lines} lines`), 0, 0);
 		},
 	});
 
@@ -482,6 +506,17 @@ export default function (pi: ExtensionAPI) {
 				content: [{ type: "text", text: `Task ${task_id} (PID ${task.pid}) killed.` }],
 				details: { task_id },
 			};
+		},
+
+		renderCall(args, theme) {
+			return new Text(theme.fg("toolTitle", theme.bold("kill ")) + theme.fg("accent", args.task_id), 0, 0);
+		},
+
+		renderResult(result, { isPartial }, theme) {
+			if (isPartial) return new Text(theme.fg("warning", "Killing..."), 0, 0);
+			const content = result.content?.[0];
+			const text = content?.type === "text" ? content.text : "";
+			return new Text(theme.fg("error", text.split("\n")[0]), 0, 0);
 		},
 	});
 
@@ -565,6 +600,19 @@ export default function (pi: ExtensionAPI) {
 				],
 				details: { task_id, stillRunning: true },
 			};
+		},
+
+		renderCall(args, theme) {
+			return new Text(theme.fg("toolTitle", theme.bold("wait ")) + theme.fg("accent", args.task_id), 0, 0);
+		},
+
+		renderResult(result, { isPartial }, theme) {
+			if (isPartial) return new Text(theme.fg("warning", "Waiting..."), 0, 0);
+			const details = result.details as { stillRunning?: boolean; exitCode?: number } | undefined;
+			if (details?.stillRunning) {
+				return new Text(theme.fg("warning", "Still running"), 0, 0);
+			}
+			return new Text(theme.fg("success", `done (exit ${details?.exitCode})`), 0, 0);
 		},
 	});
 }
