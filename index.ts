@@ -588,7 +588,9 @@ export default function (pi: ExtensionAPI) {
 		},
 
 		renderCall(args, theme) {
-			return new Text(theme.fg("toolTitle", theme.bold("wait ")) + theme.fg("accent", args.task_id), 0, 0);
+			const task = tasks.get(args.task_id);
+			const cmd = task ? ` — ${task.command}` : "";
+			return new Text(theme.fg("toolTitle", theme.bold("wait ")) + theme.fg("accent", args.task_id) + theme.fg("dim", cmd), 0, 0);
 		},
 	});
 }
