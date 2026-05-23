@@ -205,7 +205,7 @@ export default function (pi: ExtensionAPI) {
 		parameters: Type.Object({
 			command: Type.String({ description: "Bash command to execute" }),
 			timeout: Type.Optional(
-				Type.Number({ description: "When provided, runs the command in the background instead. Returns task_id immediately. Manage with bash2_tasks, bash2_logs, bash2_kill, bash2_wait." }),
+				Type.Number({ minimum: 1, maximum: 15, description: "When provided, runs the command in the background instead. Min 1s, max 15s. Returns task_id immediately. Manage with bash2_tasks, bash2_logs, bash2_kill, bash2_wait." }),
 			),
 		}),
 
@@ -213,6 +213,12 @@ export default function (pi: ExtensionAPI) {
 			const { command, timeout } = params;
 
 			if (timeout !== undefined) {
+				if (timeout < 1 || timeout > 15) {
+					return {
+						content: [{ type: "text", text: `timeout must be between 1 and 15 seconds, got ${timeout}` }],
+						details: { error: true },
+					};
+				}
 				// Spawn background task
 				const id = nextId();
 				const proc = spawn("bash", ["-c", command], {
