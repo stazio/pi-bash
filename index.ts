@@ -35,6 +35,7 @@ interface BackgroundTask {
 	exitCode: number | null;
 	signal: string | null;
 	outputFile: string; // path to output file
+	resultReturned: boolean; // true if result already returned to agent
 	process: ChildProcess | null; // not serialized, set on re-attach
 }
 
@@ -154,6 +155,7 @@ export default function (pi: ExtensionAPI) {
 					exitCode: t.exitCode,
 					signal: t.signal,
 					outputFile: t.outputFile,
+					resultReturned: false,
 					process: null,
 				};
 				tasks.set(t.id, task);
@@ -174,6 +176,7 @@ export default function (pi: ExtensionAPI) {
 					exitCode: t.exitCode,
 					signal: t.signal,
 					outputFile: t.outputFile,
+					resultReturned: false,
 					process: null,
 				};
 				tasks.set(t.id, task);
@@ -254,6 +257,7 @@ export default function (pi: ExtensionAPI) {
 					exitCode: null,
 					signal: null,
 					outputFile,
+					resultReturned: false,
 					process: proc,
 				};
 
@@ -273,10 +277,9 @@ export default function (pi: ExtensionAPI) {
 					stream.end();
 					persistTasks(pi);
 
-					// Defer notification: only send if task is still in background mode
-					// (not returned inline). Check after a tick so inline path has run.
+					// Defer notification: only send if result wasn't already returned
 					setImmediate(() => {
-						if (!tasks.has(id)) return;
+						if (task.resultReturned) return;
 						pi.sendMessage(
 							{
 								customType: "bash2-notification",
@@ -303,7 +306,7 @@ export default function (pi: ExtensionAPI) {
 
 				// If already done, return like a foreground command (no notification)
 				if (task.exitCode !== null) {
-					tasks.delete(id); // remove so exit handler skips notification
+					task.resultReturned = true;
 					const fullOutput = await readFile(outputFile, "utf-8");
 					try { await rm(tmpDir, { recursive: true, force: true }); } catch {}
 					const { output } = truncateOutput(fullOutput);
@@ -555,8 +558,8 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			if (task.exitCode !== null) {
-				// Already done — remove so deferred notification is suppressed
-				tasks.delete(task_id);
+				// Already done — mark so deferred notification is suppressed
+				task.resultReturned = true;
 				const fullOutput = await readFile(task.outputFile, "utf-8");
 				const { output } = truncateOutput(fullOutput);
 				return {
@@ -590,7 +593,7 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			if (task.exitCode !== null) {
-				tasks.delete(task_id); // remove so deferred notification is suppressed
+				task.resultReturned = true; // mark so deferred notification is suppressed
 				const fullOutput = await readFile(task.outputFile, "utf-8");
 				const { output } = truncateOutput(fullOutput);
 				return {
