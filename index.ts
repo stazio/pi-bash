@@ -316,8 +316,13 @@ export default function (pi: ExtensionAPI) {
 			const fullOutput = stdout + stderr;
 			const { output } = truncateOutput(fullOutput);
 
+			let text = output;
+			if (result.code !== 0) {
+				text = `${output}\n\nexit code: ${result.code}`;
+			}
+
 			return {
-				content: [{ type: "text", text: output }],
+				content: [{ type: "text", text }],
 				details: { exitCode: result.code },
 			};
 		},
@@ -340,10 +345,15 @@ export default function (pi: ExtensionAPI) {
 		parameters: Type.Object({}),
 
 		async execute() {
-			// Collect and remove completed tasks
+			// Collect and remove completed tasks (including dead PIDs)
 			const completed: BackgroundTask[] = [];
 			for (const [id, task] of tasks) {
-				if (task.exitCode !== null) {
+				if (task.exitCode !== null || !isProcessAlive(task.pid)) {
+					// PID gone but exit handler hasn't fired yet — mark it
+					if (task.exitCode === null) {
+						task.exitCode = -1;
+						task.signal = "gone";
+					}
 					completed.push(task);
 					dismissedIds.add(id);
 					tasks.delete(id);
