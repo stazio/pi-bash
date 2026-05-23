@@ -16,6 +16,7 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { Text } from "@earendil-works/pi-tui";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -290,6 +291,38 @@ export default function (pi: ExtensionAPI) {
 				content: [{ type: "text", text: output }],
 				details: { exitCode: result.code },
 			};
+		},
+
+		renderCall(args, theme) {
+			let text = theme.fg("toolTitle", theme.bold("$ "));
+			const cmd = args.command.length > 80 ? args.command.slice(0, 77) + "..." : args.command;
+			text += theme.fg("accent", cmd);
+			if (args.timeout !== undefined) {
+				text += theme.fg("dim", ` (bg)`);
+			}
+			return new Text(text, 0, 0);
+		},
+
+		renderResult(result, { isPartial }, theme) {
+			if (isPartial) return new Text(theme.fg("warning", "Running..."), 0, 0);
+
+			const details = result.details as { exitCode?: number; task_id?: string; stillRunning?: boolean } | undefined;
+			const content = result.content?.[0];
+			const output = content?.type === "text" ? content.text : "";
+
+			if (details?.task_id) {
+				return new Text(theme.fg("success", `Background: ${details.task_id}`), 0, 0);
+			}
+
+			if (details?.stillRunning) {
+				return new Text(theme.fg("warning", "Still running"), 0, 0);
+			}
+
+			const exitCode = details?.exitCode;
+			const lineCount = output.split("\n").filter((l) => l.trim()).length;
+			let text = exitCode === 0 ? theme.fg("success", "done") : theme.fg("error", `exit ${exitCode}`);
+			text += theme.fg("dim", ` (${lineCount} lines)`);
+			return new Text(text, 0, 0);
 		},
 	});
 
