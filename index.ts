@@ -265,13 +265,32 @@ export default function (pi: ExtensionAPI) {
 				lastLogPosition.set(id, 0);
 				persistTasks(pi);
 
+				// Wait for timeout seconds to collect initial output
+				await new Promise((r) => setTimeout(r, clampedTimeout * 1000));
+
+				// If already done, return like a foreground command
+				if (task.exitCode !== null) {
+					const fullOutput = task.stdout + task.stderr;
+					const { output } = truncateOutput(fullOutput);
+					return {
+						content: [{ type: "text", text: output }],
+						details: { exitCode: task.exitCode },
+					};
+				}
+
+				const initialOutput = (task.stdout || task.stderr || "").trim();
+
+				// Advance log cursor past initial output so bash2_logs doesn't repeat it
+				lastLogPosition.set(id, task.stdout.length + task.stderr.length);
+
+				let responseText = `Background task started: ${id}\nCommand: ${command}\nPID: ${proc.pid}\n\nStill running`;
+				if (initialOutput) {
+					responseText += `\n\nOutput so far:\n${initialOutput}`;
+				}
+				responseText += `\n\nUse bash2_logs to check output, bash2_wait to wait for completion, bash2_kill to stop it.`;
+
 				return {
-					content: [
-						{
-							type: "text",
-							text: `Background task started: ${id}\nCommand: ${command}\nPID: ${proc.pid}\n\nUse bash2_logs to check output, bash2_wait to wait for completion, bash2_kill to stop it.`,
-						},
-					],
+					content: [{ type: "text", text: responseText }],
 					details: { task_id: id, pid: proc.pid },
 				};
 			}
