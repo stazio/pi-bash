@@ -273,18 +273,19 @@ export default function (pi: ExtensionAPI) {
 					stream.end();
 					persistTasks(pi);
 
-					// Only notify if task is still tracked (background mode, not returned inline)
-					if (!tasks.has(id)) return;
-
-					// Notify agent
-					pi.sendMessage(
-						{
-							customType: "bash2-notification",
-							content: `Background task ${id} ("${command.slice(0, 80)}") finished with exit code ${code ?? "signal " + sig}. Output: ${outputFile}`,
-							display: true,
-						},
-						{ deliverAs: "steer", triggerTurn: false },
-					);
+					// Defer notification: only send if task is still in background mode
+					// (not returned inline). Check after a tick so inline path has run.
+					setImmediate(() => {
+						if (!tasks.has(id)) return;
+						pi.sendMessage(
+							{
+								customType: "bash2-notification",
+								content: `Background task ${id} ("${command.slice(0, 80)}") finished with exit code ${code ?? "signal " + sig}. Output: ${outputFile}`,
+								display: true,
+							},
+							{ deliverAs: "steer", triggerTurn: false },
+						);
+					});
 				});
 
 				tasks.set(id, task);
