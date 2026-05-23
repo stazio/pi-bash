@@ -411,16 +411,23 @@ export default function (pi: ExtensionAPI) {
 		name: "bash2_logs",
 		label: "Bash2 Logs",
 		description:
-			"Get output from a background task. By default returns only new output since the last call (sinceLast=true). Use sinceLast=false to get all output.",
+			"Get output from a background task. By default returns only new output since the last call. Use offset/limit to read specific line ranges (1-indexed). Use sinceLast=false to get all output.",
 		parameters: Type.Object({
 			task_id: Type.String({ description: "Task ID (from bash2 or bash2_tasks)" }),
+			offset: Type.Optional(
+				Type.Number({ description: "Line number to start reading from (1-indexed)" }),
+			),
+			limit: Type.Optional(
+				Type.Number({ description: "Maximum number of lines to read" }),
+			),
 			sinceLast: Type.Optional(
-				Type.Boolean({ description: "Only return output since last call. Default: true" }),
+				Type.Boolean({ description: "Only return output since last call. Default: true, ignored when offset is set" }),
 			),
 		}),
 
 		async execute(_toolCallId, params) {
-			const { task_id, sinceLast = true } = params;
+			const { task_id, offset, limit, sinceLast } = params;
+			const useSinceLast = offset === undefined && (sinceLast ?? true);
 			const task = tasks.get(task_id);
 
 			if (!task) {
@@ -431,17 +438,24 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			const fullOutput = await readFile(task.outputFile, "utf-8");
-			const pos = lastLogPosition.get(task_id) ?? 0;
+			const allLines = fullOutput.split("\n");
 
-			let output: string;
-			if (sinceLast) {
-				output = fullOutput.slice(pos);
+			let outputLines: string[];
+			if (offset !== undefined) {
+				// Explicit line range
+				const start = Math.max(0, offset - 1);
+				const end = limit !== undefined ? start + limit : allLines.length;
+				outputLines = allLines.slice(start, end);
+			} else if (useSinceLast) {
+				const pos = lastLogPosition.get(task_id) ?? 0;
+				const newContent = fullOutput.slice(pos);
+				outputLines = newContent.split("\n");
+				lastLogPosition.set(task_id, fullOutput.length);
 			} else {
-				output = fullOutput;
+				outputLines = allLines;
 			}
 
-			// Update cursor to current position
-			lastLogPosition.set(task_id, fullOutput.length);
+			let output = outputLines.join("\n");
 
 			if (!output) {
 				output = sinceLast ? "(no new output)" : "(no output yet)";
