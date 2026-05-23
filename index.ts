@@ -277,8 +277,8 @@ export default function (pi: ExtensionAPI) {
 					pi.sendMessage(
 						{
 							customType: "bash2-notification",
-							content: `Background task ${id} ("${command.slice(0, 80)}") finished with exit code ${code ?? "signal " + sig}.`,
-							display: false,
+							content: `Background task ${id} ("${command.slice(0, 80)}") finished with exit code ${code ?? "signal " + sig}. Output: ${outputFile}`,
+							display: true,
 						},
 						{ deliverAs: "steer", triggerTurn: false },
 					);
