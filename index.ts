@@ -533,7 +533,7 @@ export default function (pi: ExtensionAPI) {
 					content: [
 						{
 							type: "text",
-							text: `[${task_id}] Completed (exit ${task.exitCode})\n${output}`,
+							text: `[${task_id}] Completed (exit ${task.exitCode})\nCommand: ${task.command}\n${output}`,
 						},
 					],
 					details: { task_id, exitCode: task.exitCode },
@@ -565,7 +565,7 @@ export default function (pi: ExtensionAPI) {
 					content: [
 						{
 							type: "text",
-							text: `[${task_id}] Completed (exit ${task.exitCode})\n${output}`,
+							text: `[${task_id}] Completed (exit ${task.exitCode})\nCommand: ${task.command}\n${output}`,
 						},
 					],
 					details: { task_id, exitCode: task.exitCode },
@@ -580,7 +580,7 @@ export default function (pi: ExtensionAPI) {
 				content: [
 					{
 						type: "text",
-						text: `[${task_id}] Still running after 15s (PID ${task.pid})\n\nOutput so far:\n${output}\n\nCall bash2_wait again later or use bash2_logs to check progress.`,
+						text: `[${task_id}] Still running (PID ${task.pid})\nCommand: ${task.command}\n\nOutput so far:\n${output}\n\nCall bash2_wait again later or use bash2_logs to check progress.`,
 					},
 				],
 				details: { task_id, stillRunning: true },
