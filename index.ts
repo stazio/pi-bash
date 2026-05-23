@@ -302,28 +302,6 @@ export default function (pi: ExtensionAPI) {
 			}
 			return new Text(text, 0, 0);
 		},
-
-		renderResult(result, { isPartial }, theme) {
-			if (isPartial) return new Text(theme.fg("warning", "Running..."), 0, 0);
-
-			const details = result.details as { exitCode?: number; task_id?: string; stillRunning?: boolean } | undefined;
-			const content = result.content?.[0];
-			const output = content?.type === "text" ? content.text : "";
-
-			if (details?.task_id) {
-				return new Text(theme.fg("success", `Background: ${details.task_id}`), 0, 0);
-			}
-
-			if (details?.stillRunning) {
-				return new Text(theme.fg("warning", "Still running"), 0, 0);
-			}
-
-			const exitCode = details?.exitCode;
-			const lineCount = output.split("\n").filter((l) => l.trim()).length;
-			let text = exitCode === 0 ? theme.fg("success", "done") : theme.fg("error", `exit ${exitCode}`);
-			text += theme.fg("dim", ` (${lineCount} lines)`);
-			return new Text(text, 0, 0);
-		},
 	});
 
 	// ---- bash2_tasks ----
@@ -373,14 +351,6 @@ export default function (pi: ExtensionAPI) {
 
 		renderCall(_args, theme) {
 			return new Text(theme.fg("toolTitle", theme.bold("tasks")), 0, 0);
-		},
-
-		renderResult(result, { isPartial }, theme) {
-			if (isPartial) return new Text(theme.fg("warning", "Loading..."), 0, 0);
-			const content = result.content?.[0];
-			const text = content?.type === "text" ? content.text : "";
-			const lines = text.split("\n").length - 1; // minus header
-			return new Text(theme.fg("success", `${lines} task(s)`), 0, 0);
 		},
 	});
 
@@ -440,14 +410,6 @@ export default function (pi: ExtensionAPI) {
 
 		renderCall(args, theme) {
 			return new Text(theme.fg("toolTitle", theme.bold("logs ")) + theme.fg("accent", args.task_id), 0, 0);
-		},
-
-		renderResult(result, { isPartial }, theme) {
-			if (isPartial) return new Text(theme.fg("warning", "Loading..."), 0, 0);
-			const content = result.content?.[0];
-			const text = content?.type === "text" ? content.text : "";
-			const lines = text.split("\n").length - 1;
-			return new Text(theme.fg("success", `${lines} lines`), 0, 0);
 		},
 	});
 
@@ -510,13 +472,6 @@ export default function (pi: ExtensionAPI) {
 
 		renderCall(args, theme) {
 			return new Text(theme.fg("toolTitle", theme.bold("kill ")) + theme.fg("accent", args.task_id), 0, 0);
-		},
-
-		renderResult(result, { isPartial }, theme) {
-			if (isPartial) return new Text(theme.fg("warning", "Killing..."), 0, 0);
-			const content = result.content?.[0];
-			const text = content?.type === "text" ? content.text : "";
-			return new Text(theme.fg("error", text.split("\n")[0]), 0, 0);
 		},
 	});
 
@@ -604,15 +559,6 @@ export default function (pi: ExtensionAPI) {
 
 		renderCall(args, theme) {
 			return new Text(theme.fg("toolTitle", theme.bold("wait ")) + theme.fg("accent", args.task_id), 0, 0);
-		},
-
-		renderResult(result, { isPartial }, theme) {
-			if (isPartial) return new Text(theme.fg("warning", "Waiting..."), 0, 0);
-			const details = result.details as { stillRunning?: boolean; exitCode?: number } | undefined;
-			if (details?.stillRunning) {
-				return new Text(theme.fg("warning", "Still running"), 0, 0);
-			}
-			return new Text(theme.fg("success", `done (exit ${details?.exitCode})`), 0, 0);
 		},
 	});
 }
