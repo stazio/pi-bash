@@ -211,7 +211,7 @@ export default function (pi: ExtensionAPI) {
 		name: "bash2",
 		label: "Bash2",
 		description:
-			"Execute a bash command. Moves task to the background if it does not complete within the timeout (1-15s). Manage background tasks with bash2_tasks, bash2_logs, bash2_kill, bash2_wait.",
+			"Execute a bash command. Runs synchronously up to the timeout (1-15s). Longer tasks move to the background. The limit is intentional — actively manage long-running tasks with bash2_wait or bash2_logs instead of fire-and-forget.",
 
 		parameters: Type.Object({
 			command: Type.String({ description: "Bash command to execute" }),
