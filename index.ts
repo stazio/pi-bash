@@ -35,7 +35,6 @@ interface BackgroundTask {
 	exitCode: number | null;
 	signal: string | null;
 	outputFile: string; // path to output file
-	resultReturned: boolean; // true if result already returned to agent
 	process: ChildProcess | null; // not serialized, set on re-attach
 }
 
@@ -155,7 +154,6 @@ export default function (pi: ExtensionAPI) {
 					exitCode: t.exitCode,
 					signal: t.signal,
 					outputFile: t.outputFile,
-					resultReturned: false,
 					process: null,
 				};
 				tasks.set(t.id, task);
@@ -176,7 +174,6 @@ export default function (pi: ExtensionAPI) {
 					exitCode: t.exitCode,
 					signal: t.signal,
 					outputFile: t.outputFile,
-					resultReturned: false,
 					process: null,
 				};
 				tasks.set(t.id, task);
@@ -257,7 +254,6 @@ export default function (pi: ExtensionAPI) {
 					exitCode: null,
 					signal: null,
 					outputFile,
-					resultReturned: false,
 					process: proc,
 				};
 
@@ -276,19 +272,6 @@ export default function (pi: ExtensionAPI) {
 					task.process = null;
 					stream.end();
 					persistTasks(pi);
-
-					// Defer notification: only send if result wasn't already returned
-					setImmediate(() => {
-						if (task.resultReturned) return;
-						pi.sendMessage(
-							{
-								customType: "bash2-notification",
-								content: `Background task ${id} ("${command.slice(0, 80)}") finished with exit code ${code ?? "signal " + sig}. Output: ${outputFile}`,
-								display: true,
-							},
-							{ deliverAs: "steer", triggerTurn: false },
-						);
-					});
 				});
 
 				tasks.set(id, task);
@@ -306,7 +289,6 @@ export default function (pi: ExtensionAPI) {
 
 				// If already done, return like a foreground command (no notification)
 				if (task.exitCode !== null) {
-					task.resultReturned = true;
 					const fullOutput = await readFile(outputFile, "utf-8");
 					try { await rm(tmpDir, { recursive: true, force: true }); } catch {}
 					const { output } = truncateOutput(fullOutput);
@@ -322,6 +304,18 @@ export default function (pi: ExtensionAPI) {
 
 				// Advance log cursor past initial output so bash2_logs doesn't repeat it
 				lastLogPosition.set(id, fileContent.length);
+
+				// Task is running in background — notify when it completes
+				proc.once("exit", (code, sig) => {
+					pi.sendMessage(
+						{
+							customType: "bash2-notification",
+							content: `Background task ${id} ("${command.slice(0, 80)}") finished with exit code ${code ?? "signal " + sig}. Output: ${outputFile}`,
+							display: true,
+						},
+						{ deliverAs: "steer", triggerTurn: false },
+					);
+				});
 
 				let responseText = `Background task started: ${id}\nCommand: ${command}\nPID: ${proc.pid}\nOutput file: ${outputFile}\n\nStill running`;
 				if (initialOutput) {
@@ -559,7 +553,6 @@ export default function (pi: ExtensionAPI) {
 
 			if (task.exitCode !== null) {
 				// Already done — mark so deferred notification is suppressed
-				task.resultReturned = true;
 				const fullOutput = await readFile(task.outputFile, "utf-8");
 				const { output } = truncateOutput(fullOutput);
 				return {
@@ -593,7 +586,6 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			if (task.exitCode !== null) {
-				task.resultReturned = true; // mark so deferred notification is suppressed
 				const fullOutput = await readFile(task.outputFile, "utf-8");
 				const { output } = truncateOutput(fullOutput);
 				return {
