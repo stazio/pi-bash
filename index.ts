@@ -301,6 +301,14 @@ export default function (pi: ExtensionAPI) {
 		parameters: Type.Object({}),
 
 		async execute() {
+			// Remove completed tasks
+			for (const [id, task] of tasks) {
+				if (task.exitCode !== null) {
+					tasks.delete(id);
+					lastLogPosition.delete(id);
+				}
+			}
+
 			if (tasks.size === 0) {
 				return {
 					content: [{ type: "text", text: "No background tasks." }],
