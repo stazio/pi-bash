@@ -213,12 +213,7 @@ export default function (pi: ExtensionAPI) {
 			const { command, timeout } = params;
 
 			if (timeout !== undefined) {
-				if (timeout < 1 || timeout > 15) {
-					return {
-						content: [{ type: "text", text: `timeout must be between 1 and 15 seconds, got ${timeout}` }],
-						details: { error: true },
-					};
-				}
+				timeout = Math.max(1, Math.min(15, timeout));
 				// Spawn background task
 				const id = nextId();
 				const proc = spawn("bash", ["-c", command], {
