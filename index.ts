@@ -323,7 +323,7 @@ export default function (pi: ExtensionAPI) {
 				const elapsed = ((Date.now() - task.startedAt) / 1000).toFixed(1);
 				const status = `done (exit ${task.exitCode}${task.signal ? ", signal " + task.signal : ""})`;
 				const cmdPreview = task.command.length > 60 ? task.command.slice(0, 60) + "…" : task.command;
-				lines.push(`${task.id} | ${status} | ${elapsed}s | ${cmdPreview} [removed]`);
+				lines.push(`${task.id} | ${status} | ${elapsed}s | ${cmdPreview}`);
 			}
 			for (const task of tasks.values()) {
 				const elapsed = ((Date.now() - task.startedAt) / 1000).toFixed(1);
