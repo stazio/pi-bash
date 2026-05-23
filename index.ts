@@ -283,8 +283,11 @@ export default function (pi: ExtensionAPI) {
 				lastLogPosition.set(id, 0);
 				persistTasks(pi);
 
-				// Wait for timeout seconds to collect initial output
-				await new Promise((r) => setTimeout(r, clampedTimeout * 1000));
+				// Wait up to timeout seconds, but return early if task completes
+				const deadline = Date.now() + clampedTimeout * 1000;
+				while (task.exitCode === null && Date.now() < deadline) {
+					await new Promise((r) => setTimeout(r, 500));
+				}
 
 				// If already done, return like a foreground command
 				if (task.exitCode !== null) {
