@@ -266,8 +266,6 @@ export default function (pi: ExtensionAPI) {
 				proc.stdout?.on("data", (chunk: Buffer) => { bufferedOutput += chunk.toString(); updateUI(); });
 				proc.stderr?.on("data", (chunk: Buffer) => { bufferedOutput += chunk.toString(); updateUI(); });
 
-				let returnedInline = false;
-
 				proc.on("exit", (code, sig) => {
 					task.exitCode = code;
 					task.signal = sig ?? null;
@@ -275,8 +273,8 @@ export default function (pi: ExtensionAPI) {
 					stream.end();
 					persistTasks(pi);
 
-					// Only notify if we didn't already return inline
-					if (returnedInline) return;
+					// Only notify if task is still tracked (background mode, not returned inline)
+					if (!tasks.has(id)) return;
 
 					// Notify agent
 					pi.sendMessage(
@@ -302,10 +300,11 @@ export default function (pi: ExtensionAPI) {
 					new Promise((r) => setTimeout(r, clampedTimeout * 1000)),
 				]);
 
-				// If already done, return like a foreground command
+				// If already done, return like a foreground command (no notification)
 				if (task.exitCode !== null) {
-					returnedInline = true;
+					tasks.delete(id); // remove so exit handler skips notification
 					const fullOutput = await readFile(outputFile, "utf-8");
+					try { await rm(tmpDir, { recursive: true, force: true }); } catch {}
 					const { output } = truncateOutput(fullOutput);
 					return {
 						content: [{ type: "text", text: output }],
