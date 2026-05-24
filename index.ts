@@ -481,7 +481,7 @@ export default function (pi: ExtensionAPI) {
 		},
 
 		renderCall(args, theme) {
-			let text = theme.fg("toolTitle", theme.bold("$ "));
+			let text = theme.fg("toolTitle", theme.bold("bash$ "));
 			text += theme.fg("accent", args.command);
 			if (args.timeout !== undefined) {
 				text += theme.fg("dim", ` (timeout: ${args.timeout}s)`);
