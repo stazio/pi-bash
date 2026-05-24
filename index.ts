@@ -897,7 +897,7 @@ export default function (pi: ExtensionAPI) {
 				"Allow (global ~/.pi/agent/sandbox.json)",
 			]);
 
-			if (choice === "Deny") {
+			if (choice === "Deny" || choice === null) {
 				return {
 					content: [{ type: "text", text: `Permission denied for ${operation} access to ${targetPath}.` }],
 				};
