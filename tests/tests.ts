@@ -18,7 +18,7 @@ import {
 	isPathUnder,
 	MAX_LINES,
 	MAX_BYTES,
-} from "./index.js";
+} from "../src/index.js";
 
 // ---- resolvePathForSandbox ----
 

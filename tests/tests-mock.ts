@@ -128,7 +128,7 @@ vi.mock("@anthropic-ai/sandbox-runtime", () => ({
 }));
 
 // Dynamic import after mock is set up
-const extensionModule = await import("./index.js");
+const extensionModule = await import("../src/index.js");
 const extensionFactory = extensionModule.default;
 
 // ---- Tests ----
