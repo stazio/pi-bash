@@ -19,7 +19,7 @@ import { Type } from "typebox";
 import { Text } from "@earendil-works/pi-tui";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { existsSync, readFileSync, writeFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createWriteStream } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join, dirname } from "node:path";
@@ -216,26 +216,6 @@ function getConfigPath(cwd: string): string {
 	const local = join(cwd, ".pi", "sandbox.json");
 	if (existsSync(local)) return local;
 	return join(homedir(), ".pi", "agent", "sandbox.json");
-}
-
-// Resolve all ancestor paths that need to be un-denied.
-// e.g. /run/media/X/home/staz/Programming with denyRead: /run
-// → [/run/media/X/home/staz/Programming, /run/media/X/home/staz, /run/media/X/home, /run/media/X]
-function resolveAncestorPaths(targetPath: string): string[] {
-	const denyReadPaths = currentSandboxConfig?.filesystem.denyRead
-		?.map(p => normalizePathForSandbox(p))
-		.filter(p => existsSync(p) && statSync(p).isDirectory()) as string[];
-	if (!denyReadPaths || denyReadPaths.length === 0) return [targetPath];
-
-	const paths = new Set<string>();
-	let current = targetPath;
-	while (current !== '/' && current !== '.') {
-		paths.add(current);
-		// Stop if we hit a denyRead path boundary (the denyRead dir itself is tmpfs'd)
-		if (denyReadPaths.includes(current)) break;
-		current = dirname(current);
-	}
-	return [...paths];
 }
 
 function updateSandboxConfig(configPath: string, operation: "read" | "write", path: string) {
@@ -857,7 +837,7 @@ export default function (pi: ExtensionAPI) {
 			const resolved = resolvePathForSandbox(path);
 			// For file scope, the parent directory needs to be writable/readable
 			// For directory scope, the directory itself
-			const targetPath = scope === "file" ? path.dirname(resolved) : resolved;
+			const targetPath = scope === "file" ? dirname(resolved) : resolved;
 
 			const opLabel = operation === "read" ? "Read" : "Write";
 			const scopeLabel = scope === "file" ? "file" : "directory";
@@ -881,17 +861,15 @@ export default function (pi: ExtensionAPI) {
 			const persistPath = choice === "Allow (global ~/.pi/agent/sandbox.json)" ? globalPath : configPath;
 
 			if (choice === "Allow (this session)") {
-				const paths = resolveAncestorPaths(targetPath);
 				if (operation === "read") {
-					for (const p of paths) sessionPermissions.allowRead.add(p);
+					sessionPermissions.allowRead.add(targetPath);
 				} else {
-					for (const p of paths) sessionPermissions.allowWrite.add(p);
+					sessionPermissions.allowWrite.add(targetPath);
 				}
 				await reinitializeSandbox(ctx);
 			} else {
-				// Persist to config file (all ancestor paths)
-				const paths = resolveAncestorPaths(targetPath);
-				for (const p of paths) updateSandboxConfig(persistPath, operation, p);
+				// Persist to config file
+				updateSandboxConfig(persistPath, operation, targetPath);
 				// Reload config from disk
 				const updatedConfig = loadSandboxConfig(ctx.cwd);
 				if (updatedConfig) {
