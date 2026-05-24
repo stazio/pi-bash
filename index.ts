@@ -19,7 +19,7 @@ import { Type } from "typebox";
 import { Text } from "@earendil-works/pi-tui";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createWriteStream } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
@@ -43,6 +43,9 @@ const DEFAULT_SANDBOX_CONFIG: SandboxRuntimeConfig = {
 };
 
 let sandboxEnabled = false;
+let currentSandboxConfig: SandboxRuntimeConfig | null = null;
+// Temporary permissions for this session only (not persisted to config)
+const sessionPermissions = { allowRead: new Set<string>(), allowWrite: new Set<string>() };
 
 const MAX_LINES = 2000;
 const MAX_BYTES = 50 * 1024; // 50KB
@@ -189,6 +192,61 @@ function loadSandboxConfig(cwd: string): SandboxRuntimeConfig | null {
 	return null;
 }
 
+function getEffectiveConfig(base: SandboxRuntimeConfig): SandboxRuntimeConfig {
+	// Merge session-level permissions into the base config
+	return {
+		...base,
+		filesystem: {
+			...base.filesystem,
+			allowRead: [...(base.filesystem.allowRead ?? []), ...sessionPermissions.allowRead],
+			allowWrite: [...(base.filesystem.allowWrite ?? []), ...sessionPermissions.allowWrite],
+		},
+	};
+}
+
+function resolvePathForSandbox(p: string): string {
+	// Same logic as sandbox-runtime's normalizePathForSandbox
+	if (p === '~') return homedir();
+	if (p.startsWith('~/')) return homedir() + p.slice(1);
+	if (p.startsWith('./') || p.startsWith('../')) return join(process.cwd(), p);
+	return p;
+}
+
+function getConfigPath(cwd: string): string {
+	const local = join(cwd, ".pi", "sandbox.json");
+	if (existsSync(local)) return local;
+	return join(homedir(), ".pi", "agent", "sandbox.json");
+}
+
+function updateSandboxConfig(configPath: string, operation: "read" | "write", path: string) {
+	const data = JSON.parse(readFileSync(configPath, "utf-8"));
+	const key = operation === "read" ? "allowRead" : "allowWrite";
+	if (!data.filesystem) data.filesystem = {};
+	if (!data.filesystem[key]) data.filesystem[key] = [];
+	if (!data.filesystem[key].includes(path)) {
+		data.filesystem[key].push(path);
+	}
+	writeFileSync(configPath, JSON.stringify(data, null, 2) + "\n");
+}
+
+async function reinitializeSandbox(ctx: Parameters<Parameters<typeof pi.on>[1]>[0]): Promise<boolean> {
+	if (!currentSandboxConfig) return false;
+	try {
+		await SandboxManager.initialize(getEffectiveConfig(currentSandboxConfig));
+		const netCount = currentSandboxConfig.network.allowedDomains.length;
+		const writeCount = getEffectiveConfig(currentSandboxConfig).filesystem.allowWrite.length;
+		ctx.ui.setStatus(
+			"sandbox",
+			ctx.ui.theme.fg("accent", `🔒 Sandbox: ${netCount} domains, ${writeCount} write paths`),
+		);
+		return true;
+	} catch (err) {
+		ctx.ui.notify(`Sandbox reinit failed: ${err instanceof Error ? err.message : err}`, "error");
+		return false;
+	}
+}
+
+
 export default function (pi: ExtensionAPI) {
 	pi.registerFlag("no-sandbox", {
 		description: "Disable OS-level sandboxing for bash commands",
@@ -266,7 +324,8 @@ export default function (pi: ExtensionAPI) {
 				const deps = SandboxManager.checkDependencies();
 				if (deps.errors.length === 0) {
 					try {
-						await SandboxManager.initialize(config);
+						currentSandboxConfig = config;
+						await SandboxManager.initialize(getEffectiveConfig(config));
 						sandboxEnabled = true;
 						const netCount = config.network.allowedDomains.length;
 						const writeCount = config.filesystem.allowWrite.length;
@@ -756,6 +815,78 @@ export default function (pi: ExtensionAPI) {
 			const task = tasks.get(args.task_id);
 			const cmd = task ? ` — ${task.command}` : "";
 			return new Text(theme.fg("toolTitle", theme.bold("wait ")) + theme.fg("accent", args.task_id) + theme.fg("dim", cmd), 0, 0);
+		},
+	});
+
+	// ---- sandbox_ask ----
+	pi.registerTool({
+		name: "sandbox_ask",
+		label: "Sandbox Permission",
+		description: "Request permission to read or write a file or directory that is blocked by the sandbox. Decide whether you need access to just the specific file or the entire parent directory — requesting a directory is broader but may be needed if you'll access multiple files there.",
+		parameters: Type.Object({
+			path: Type.String({ description: "File or directory path to request access to" }),
+			operation: Type.Unions([
+				Type.Literal("read"),
+				Type.Literal("write"),
+			], { description: "Whether you need to read or write this path" }),
+			scope: Type.Unions([
+				Type.Literal("file"),
+				Type.Literal("directory"),
+			], { description: "Request access to just this file, or the entire directory containing it" }),
+		}),
+
+		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			const { path, operation, scope } = params;
+			const resolved = resolvePathForSandbox(path);
+			const targetPath = scope === "directory" ? join(resolved, "..") : resolved;
+
+			const opLabel = operation === "read" ? "Read" : "Write";
+			const scopeLabel = scope === "file" ? "file" : "directory";
+			const msg = `Allow ${opLabel.toLowerCase()} access to ${scopeLabel}:\n${targetPath}`;
+
+			const choice = await ctx.ui.select("Sandbox Permission", msg, [
+				{ label: "Deny", value: "deny" },
+				{ label: "Allow (this session)", value: "session" },
+				{ label: "Allow (project .pi/sandbox.json)", value: "project" },
+				{ label: "Allow (global ~/.pi/agent/sandbox.json)", value: "global" },
+			]);
+
+			if (choice === "deny") {
+				return {
+					content: [{ type: "text", text: `Permission denied for ${operation} access to ${targetPath}.` }],
+				};
+			}
+
+			const configPath = getConfigPath(ctx.cwd);
+			const globalPath = join(homedir(), ".pi", "agent", "sandbox.json");
+			const persistPath = choice === "global" ? globalPath : configPath;
+
+			if (choice === "session") {
+				if (operation === "read") {
+					sessionPermissions.allowRead.add(targetPath);
+				} else {
+					sessionPermissions.allowWrite.add(targetPath);
+				}
+				await reinitializeSandbox(ctx);
+			} else {
+				// Persist to config file
+				updateSandboxConfig(persistPath, operation, targetPath);
+				// Reload config from disk
+				const updatedConfig = loadSandboxConfig(ctx.cwd);
+				if (updatedConfig) {
+					currentSandboxConfig = updatedConfig;
+					await SandboxManager.initialize(getEffectiveConfig(currentSandboxConfig));
+				}
+			}
+
+			const persistLabel = choice === "session" ? "(session only)" : ` (saved to ${persistPath})`;
+			return {
+				content: [{ type: "text", text: `Permission granted: ${operation} access to ${targetPath}${persistLabel}. You can now proceed.` }],
+			},
+		},
+
+		renderCall(args, theme) {
+			return new Text(theme.fg("toolTitle", theme.bold("ask ")) + theme.fg("accent", `${args.operation} ${args.scope}: ${args.path}`), 0, 0);
 		},
 	});
 }
