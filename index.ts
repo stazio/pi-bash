@@ -19,9 +19,30 @@ import { Type } from "typebox";
 import { Text } from "@earendil-works/pi-tui";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
 import { createWriteStream } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SandboxManager } from "@anthropic-ai/sandbox-runtime";
+import type { SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
+
+const DEFAULT_SANDBOX_CONFIG: SandboxRuntimeConfig = {
+	network: {
+		allowedDomains: [
+			"npmjs.org", "*.npmjs.org", "registry.npmjs.org", "registry.yarnpkg.com",
+			"pypi.org", "*.pypi.org",
+			"github.com", "*.github.com", "api.github.com", "raw.githubusercontent.com",
+		],
+		deniedDomains: [],
+	},
+	filesystem: {
+		denyRead: ["~/.ssh", "~/.aws", "~/.gnupg"],
+		allowWrite: [".", "/tmp"],
+		denyWrite: [".env", ".env.*", "*.pem", "*.key"],
+	},
+};
+
+let sandboxEnabled = false;
 
 const MAX_LINES = 2000;
 const MAX_BYTES = 50 * 1024; // 50KB
@@ -144,7 +165,30 @@ function createTaskFromSaved(t: { id: string; command: string; pid: number; star
 	};
 }
 
+function loadSandboxConfig(cwd: string): SandboxRuntimeConfig | null {
+	const configPath = join(cwd, ".pi", "sandbox.json");
+	if (!existsSync(configPath)) return null;
+	try {
+		const data = JSON.parse(readFileSync(configPath, "utf-8"));
+		// Merge with defaults
+		return {
+			network: { ...DEFAULT_SANDBOX_CONFIG.network, ...data.network },
+			filesystem: { ...DEFAULT_SANDBOX_CONFIG.filesystem, ...data.filesystem },
+			...(data.ignoreViolations && { ignoreViolations: data.ignoreViolations }),
+			...(data.enableWeakerNestedSandbox !== undefined && { enableWeakerNestedSandbox: data.enableWeakerNestedSandbox }),
+		};
+	} catch {
+		return null;
+	}
+}
+
 export default function (pi: ExtensionAPI) {
+	pi.registerFlag("no-sandbox", {
+		description: "Disable OS-level sandboxing for bash commands",
+		type: "boolean",
+		default: false,
+	});
+
 	// Restore state on session start
 	pi.on("session_start", async (_event, ctx) => {
 		const branchEntries = ctx.sessionManager.getBranch();
@@ -203,10 +247,46 @@ export default function (pi: ExtensionAPI) {
 		if (ids.length > 0) {
 			taskIdCounter = Math.max(...ids.map((t) => parseInt(t.id.replace("task-", ""), 10)));
 		}
+
+		// Initialize sandbox
+		const noSandbox = pi.getFlag("no-sandbox") as boolean;
+		if (noSandbox) {
+			sandboxEnabled = false;
+			ctx.ui.notify("Sandbox disabled via --no-sandbox", "warning");
+		} else {
+			const config = loadSandboxConfig(ctx.cwd);
+			if (config && SandboxManager.isSupportedPlatform()) {
+				const deps = SandboxManager.checkDependencies();
+				if (deps.errors.length === 0) {
+					try {
+						await SandboxManager.initialize(config);
+						sandboxEnabled = true;
+						const netCount = config.network.allowedDomains.length;
+						const writeCount = config.filesystem.allowWrite.length;
+						ctx.ui.setStatus(
+							"sandbox",
+							ctx.ui.theme.fg("accent", `🔒 Sandbox: ${netCount} domains, ${writeCount} write paths`),
+						);
+					} catch (err) {
+						ctx.ui.notify(`Sandbox init failed: ${err instanceof Error ? err.message : err}`, "error");
+					}
+				} else {
+					ctx.ui.notify(`Sandbox deps missing: ${deps.errors.join(", ")}`, "warning");
+				}
+			} else if (!config) {
+				// No .pi/sandbox.json — sandbox off
+			} else {
+				ctx.ui.notify("Sandbox not supported on this platform", "warning");
+			}
+		}
 	});
 
 	// Kill all running tasks on quit
 	pi.on("session_shutdown", async (event, _ctx) => {
+		if (sandboxEnabled) {
+			try { await SandboxManager.reset(); } catch {}
+			sandboxEnabled = false;
+		}
 		if (event.reason === "quit") {
 			for (const task of tasks.values()) {
 				if (task.exitCode === null && isProcessAlive(task.pid)) {
@@ -230,7 +310,7 @@ export default function (pi: ExtensionAPI) {
 	// ---- bash2 ----
 	pi.registerTool({
 		name: "bash2",
-		label: "Bash2",
+		label: "Bash2 (sandboxed)",
 		description:
 			"Execute a bash command. You are responsible for actively managing long-running tasks: use bash2_wait to block for completion, bash2_logs to read output incrementally, bash2_tasks to list running jobs, and bash2_kill to stop them.",
 
@@ -252,7 +332,12 @@ export default function (pi: ExtensionAPI) {
 				const outputFile = join(tmpDir, "output.log");
 				const stream = createWriteStream(outputFile);
 
-				const proc = spawn("bash", ["-c", command], {
+				// Wrap command with sandbox
+				const wrappedCommand = sandboxEnabled
+					? await SandboxManager.wrapWithSandbox(command)
+					: command;
+
+				const proc = spawn("bash", ["-c", wrappedCommand], {
 					cwd: ctx.cwd,
 					stdio: ["ignore", "pipe", "pipe"],
 					detached: false,
@@ -365,7 +450,10 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			// Foreground execution
-			const result = await pi.exec("bash", ["-c", command], {
+			const wrappedCommand = sandboxEnabled
+				? await SandboxManager.wrapWithSandbox(command)
+				: command;
+			const result = await pi.exec("bash", ["-c", wrappedCommand], {
 				cwd: ctx.cwd,
 				signal,
 			});
