@@ -262,7 +262,7 @@ export default function (pi: ExtensionAPI) {
 			ctx.ui.notify("Sandbox disabled via --no-sandbox", "warning");
 		} else {
 			const config = loadSandboxConfig(ctx.cwd);
-			if (config && SandboxManager.isSupportedPlatform()) {
+			if (config && (process.platform === "linux" || process.platform === "darwin")) {
 				const deps = SandboxManager.checkDependencies();
 				if (deps.errors.length === 0) {
 					try {
