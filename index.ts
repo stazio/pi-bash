@@ -917,7 +917,7 @@ export default function (pi: ExtensionAPI) {
 					for (const p of sessionPermissions.allowWrite) lines.push(`    ${p}`);
 				}
 			}
-			ctx.ui.setWidget("sandbox-status", lines.map(l => ctx.ui.theme.fg("dim", l)));
+			ctx.ui.notify(lines.join("\n"), "info");
 		},
 	});
 
