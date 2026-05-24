@@ -918,9 +918,8 @@ export default function (pi: ExtensionAPI) {
 				}
 			}
 			await pi.sendMessage({
-				customType: "sandbox-status",
 				content: [{ type: "text", text: lines.join("\n") }],
-				display: true,
+				steering: true,
 			});
 		},
 	});
