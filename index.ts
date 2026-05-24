@@ -38,6 +38,7 @@ interface BackgroundTask {
 	notified: boolean; // true if completion notification was sent or suppressed
 	notifyTimer: NodeJS.Timeout | null; // timer for deferred notification, cleared by bash2_wait/kill
 	process: ChildProcess | null; // not serialized, set on re-attach
+	stream: ReturnType<typeof createWriteStream> | null; // write stream, ended on exit/kill
 }
 
 // Per-task cursor: character offset in output file for incremental reading
@@ -69,11 +70,18 @@ function truncateOutput(text: string): string {
 
 	if (Buffer.byteLength(text, "utf-8") > MAX_BYTES) {
 		const lastLines = lines.slice(-MAX_LINES).join("\n");
-		let truncated = lastLines;
-		while (Buffer.byteLength(truncated, "utf-8") > MAX_BYTES && truncated.length > 0) {
-			truncated = truncated.slice(0, -100);
+		// Binary search for the right truncation point
+		let lo = 0;
+		let hi = lastLines.length;
+		while (lo < hi) {
+			const mid = Math.floor((lo + hi + 1) / 2);
+			if (Buffer.byteLength(lastLines.slice(0, mid), "utf-8") <= MAX_BYTES) {
+				lo = mid;
+			} else {
+				hi = mid - 1;
+			}
 		}
-		output = truncated;
+		output = lastLines.slice(0, lo);
 	} else if (lines.length > MAX_LINES) {
 		output = lines.slice(-MAX_LINES).join("\n");
 	}
@@ -81,19 +89,23 @@ function truncateOutput(text: string): string {
 	return output;
 }
 
-/** Persist task PIDs so we can re-attach on reload */
+/** Persist task PIDs so we can re-attach on reload (debounced) */
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
 function persistTasks(pi: ExtensionAPI) {
-	const data = Array.from(tasks.values()).map((t) => ({
-		id: t.id,
-		command: t.command,
-		pid: t.pid,
-		startedAt: t.startedAt,
-		exitCode: t.exitCode,
-		signal: t.signal,
-		outputFile: t.outputFile,
-	}));
-	pi.appendEntry("bash2-tasks", data);
-	pi.appendEntry("bash2-dismissed", Array.from(dismissedIds));
+	if (persistTimer) clearTimeout(persistTimer);
+	persistTimer = setTimeout(() => {
+		const data = Array.from(tasks.values()).map((t) => ({
+			id: t.id,
+			command: t.command,
+			pid: t.pid,
+			startedAt: t.startedAt,
+			exitCode: t.exitCode,
+			signal: t.signal,
+			outputFile: t.outputFile,
+		}));
+		pi.appendEntry("bash2-tasks", data);
+		pi.appendEntry("bash2-dismissed", Array.from(dismissedIds));
+	}, 100);
 }
 
 /** Find a task by ID or return an error result */
@@ -128,6 +140,7 @@ function createTaskFromSaved(t: { id: string; command: string; pid: number; star
 		notified: false,
 		notifyTimer: null,
 		process: null,
+		stream: null,
 	};
 }
 
@@ -171,30 +184,18 @@ export default function (pi: ExtensionAPI) {
 		for (const t of savedData) {
 			// Skip dismissed tasks
 			if (dismissedIds.has(t.id)) continue;
-			// Only re-attach if process is still alive
-			if (t.exitCode === null && isProcessAlive(t.pid)) {
-				// Can't re-attach streams, track by PID only
-				const task = createTaskFromSaved(t);
-				tasks.set(t.id, task);
-				// Read file size for log cursor
-				try {
-					const content = await readFile(t.outputFile, "utf-8");
-					lastLogPosition.set(t.id, content.length);
-				} catch {
-					lastLogPosition.set(t.id, 0);
-				}
-			} else if (t.exitCode !== null) {
-				// Completed task — restore for reference
-				const task = createTaskFromSaved(t);
-				tasks.set(t.id, task);
-				try {
-					const content = await readFile(t.outputFile, "utf-8");
-					lastLogPosition.set(t.id, content.length);
-				} catch {
-					lastLogPosition.set(t.id, 0);
-				}
+			// Skip dead running tasks (exitCode null but PID gone)
+			if (t.exitCode === null && !isProcessAlive(t.pid)) continue;
+
+			const task = createTaskFromSaved(t);
+			tasks.set(t.id, task);
+			// Read file size for log cursor
+			try {
+				const content = await readFile(t.outputFile, "utf-8");
+				lastLogPosition.set(t.id, content.length);
+			} catch {
+				lastLogPosition.set(t.id, 0);
 			}
-			// Dead running task (exitCode null but PID gone) — discard
 		}
 
 		// Update counter
@@ -219,7 +220,8 @@ export default function (pi: ExtensionAPI) {
 						}
 					}
 				}
-				// Clean up output file
+				// Clean up timers and output file
+				if (task.notifyTimer) clearTimeout(task.notifyTimer);
 				try { await rm(task.outputFile, { recursive: true, force: true }); } catch {}
 			}
 		}
@@ -269,6 +271,7 @@ export default function (pi: ExtensionAPI) {
 					notified: false,
 					notifyTimer: null,
 					process: proc,
+					stream,
 				};
 
 				// Stream output to file and update UI in real-time
@@ -276,7 +279,14 @@ export default function (pi: ExtensionAPI) {
 				proc.stderr?.pipe(stream);
 
 				let bufferedOutput = "";
-				const updateUI = () => onUpdate?.({ content: [{ type: "text", text: bufferedOutput }] });
+				let uiTimer: ReturnType<typeof setTimeout> | null = null;
+				const updateUI = () => {
+					if (uiTimer) return; // throttle: one update per 500ms
+					uiTimer = setTimeout(() => {
+						uiTimer = null;
+					}, 500);
+					onUpdate?.({ content: [{ type: "text", text: bufferedOutput }] });
+				};
 				proc.stdout?.on("data", (chunk: Buffer) => { bufferedOutput += chunk.toString(); updateUI(); });
 				proc.stderr?.on("data", (chunk: Buffer) => { bufferedOutput += chunk.toString(); updateUI(); });
 
@@ -398,6 +408,8 @@ export default function (pi: ExtensionAPI) {
 						task.exitCode = -1;
 						task.signal = "gone";
 					}
+					// Clear pending notification timer to prevent leak
+					if (task.notifyTimer) clearTimeout(task.notifyTimer);
 					completed.push(task);
 					dismissedIds.add(id);
 					tasks.delete(id);
@@ -515,6 +527,8 @@ export default function (pi: ExtensionAPI) {
 			task.exitCode = -1;
 			task.signal = "SIGKILL";
 			task.process = null;
+			task.stream?.end(); // flush output file
+			task.stream = null;
 			task.notified = true; // suppress deferred notification
 			if (task.notifyTimer) clearTimeout(task.notifyTimer);
 			persistTasks(pi);
@@ -546,44 +560,30 @@ export default function (pi: ExtensionAPI) {
 			if (result.error) return result.error;
 			const task = result.task;
 
-			if (task.exitCode !== null) {
-				// Already done — suppress deferred notification
-				task.notified = true;
-				if (task.notifyTimer) clearTimeout(task.notifyTimer);
-				const fullOutput = await readFile(task.outputFile, "utf-8");
-				const output = truncateOutput(fullOutput);
-				return {
-					content: [
-						{
-							type: "text",
-							text: `[${task_id}] Completed (exit ${task.exitCode})\nOutput file: ${task.outputFile}\n${output}`,
-						},
-					],
-					details: { task_id, exitCode: task.exitCode, outputFile: task.outputFile },
-				};
-			}
+			// Wait up to 15 seconds (skip if already done)
+			if (task.exitCode === null) {
+				const deadline = Date.now() + MAX_WAIT_MS;
+				const checkInterval = 500;
 
-			// Wait up to 15 seconds
-			const deadline = Date.now() + MAX_WAIT_MS;
-			const checkInterval = 500;
+				while (Date.now() < deadline) {
+					if (signal?.aborted) break;
 
-			while (Date.now() < deadline) {
-				if (signal?.aborted) break;
+					// Check if process is still alive
+					if (!isProcessAlive(task.pid)) {
+						// Process exited — give it a moment for the exit handler
+						await new Promise((r) => setTimeout(r, 200));
+						break;
+					}
 
-				// Check if process is still alive
-				if (!isProcessAlive(task.pid)) {
-					// Process exited — give it a moment for the exit handler
-					await new Promise((r) => setTimeout(r, 200));
-					break;
+					if (task.exitCode !== null) break;
+
+					await new Promise((r) => setTimeout(r, checkInterval));
 				}
-
-				if (task.exitCode !== null) break;
-
-				await new Promise((r) => setTimeout(r, checkInterval));
 			}
 
 			if (task.exitCode !== null) {
-				task.notified = true; // suppress deferred notification
+				// Suppress deferred notification
+				task.notified = true;
 				if (task.notifyTimer) clearTimeout(task.notifyTimer);
 				const fullOutput = await readFile(task.outputFile, "utf-8");
 				const output = truncateOutput(fullOutput);
