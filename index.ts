@@ -335,7 +335,7 @@ export default function (pi: ExtensionAPI) {
 						);
 						pi.sendMessage({
 							content: [
-								{ type: "text", text: `All bash commands are sandboxed: ${netCount} allowed domains, ${writeCount} write paths. Network and filesystem access outside these restrictions will fail.` },
+								{ type: "text", text: `All bash commands are sandboxed: ${netCount} allowed domains, ${writeCount} write paths. Network and filesystem access outside these restrictions will fail. When a command is blocked by the sandbox, use sandbox_ask to request permission for the specific path.` },
 							],
 							steering: true,
 						});
@@ -538,6 +538,9 @@ export default function (pi: ExtensionAPI) {
 			let text = output;
 			if (result.code !== 0) {
 				text = `${output}\n\nexit code: ${result.code}`;
+				if (sandboxEnabled && (output.includes("Read-only file system") || output.includes("Permission denied"))) {
+					text += "\n\n<sandbox_blocked>Use sandbox_ask to request permission for this path.</sandbox_blocked>";
+				}
 			}
 
 			return {
@@ -825,14 +828,8 @@ export default function (pi: ExtensionAPI) {
 		description: "Request permission to read or write a file or directory that is blocked by the sandbox. Decide whether you need access to just the specific file or the entire parent directory — requesting a directory is broader but may be needed if you'll access multiple files there.",
 		parameters: Type.Object({
 			path: Type.String({ description: "File or directory path to request access to" }),
-			operation: Type.Unions([
-				Type.Literal("read"),
-				Type.Literal("write"),
-			], { description: "Whether you need to read or write this path" }),
-			scope: Type.Unions([
-				Type.Literal("file"),
-				Type.Literal("directory"),
-			], { description: "Request access to just this file, or the entire directory containing it" }),
+			operation: Type.Enum({ read: "read", write: "write" }, { description: "Whether you need to read or write this path" }),
+			scope: Type.Enum({ file: "file", directory: "directory" }, { description: "Request access to just this file, or the entire directory containing it" }),
 		}),
 
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
@@ -844,14 +841,14 @@ export default function (pi: ExtensionAPI) {
 			const scopeLabel = scope === "file" ? "file" : "directory";
 			const msg = `Allow ${opLabel.toLowerCase()} access to ${scopeLabel}:\n${targetPath}`;
 
-			const choice = await ctx.ui.select("Sandbox Permission", msg, [
-				{ label: "Deny", value: "deny" },
-				{ label: "Allow (this session)", value: "session" },
-				{ label: "Allow (project .pi/sandbox.json)", value: "project" },
-				{ label: "Allow (global ~/.pi/agent/sandbox.json)", value: "global" },
+			const choice = await ctx.ui.select(msg, [
+				"Deny",
+				"Allow (this session)",
+				"Allow (project .pi/sandbox.json)",
+				"Allow (global ~/.pi/agent/sandbox.json)",
 			]);
 
-			if (choice === "deny") {
+			if (choice === "Deny") {
 				return {
 					content: [{ type: "text", text: `Permission denied for ${operation} access to ${targetPath}.` }],
 				};
@@ -859,9 +856,9 @@ export default function (pi: ExtensionAPI) {
 
 			const configPath = getConfigPath(ctx.cwd);
 			const globalPath = join(homedir(), ".pi", "agent", "sandbox.json");
-			const persistPath = choice === "global" ? globalPath : configPath;
+			const persistPath = choice === "Allow (global ~/.pi/agent/sandbox.json)" ? globalPath : configPath;
 
-			if (choice === "session") {
+			if (choice === "Allow (this session)") {
 				if (operation === "read") {
 					sessionPermissions.allowRead.add(targetPath);
 				} else {
@@ -879,10 +876,10 @@ export default function (pi: ExtensionAPI) {
 				}
 			}
 
-			const persistLabel = choice === "session" ? "(session only)" : ` (saved to ${persistPath})`;
+			const persistLabel = choice === "Allow (this session)" ? "(session only)" : ` (saved to ${persistPath})`;
 			return {
 				content: [{ type: "text", text: `Permission granted: ${operation} access to ${targetPath}${persistLabel}. You can now proceed.` }],
-			},
+			};
 		},
 
 		renderCall(args, theme) {
