@@ -22,12 +22,18 @@ export function registerBashWaitTool(pi: ExtensionAPI) {
 			const task = result.task;
 
 			// Wait up to 15 seconds (skip if already done)
+			let exitedBeforeTimeout = false;
 			if (task.exitCode === null) {
 				const deadline = Date.now() + MAX_WAIT_MS;
 
 				if (task.process) {
 					// Event-driven: instant exit detection
-					const onExit = new Promise(r => task.process!.once("exit", r));
+					const onExit = new Promise<void>((r) => {
+						task.process!.once("exit", () => {
+							exitedBeforeTimeout = true;
+							r();
+						});
+					});
 					await Promise.race([
 						onExit,
 						new Promise(r => setTimeout(r, deadline - Date.now())),
@@ -40,13 +46,16 @@ export function registerBashWaitTool(pi: ExtensionAPI) {
 							await new Promise(r => setTimeout(r, 200));
 							break;
 						}
-						if (task.exitCode !== null) break;
+						if (task.exitCode !== null) {
+							exitedBeforeTimeout = true;
+							break;
+						}
 						await new Promise(r => setTimeout(r, checkInterval));
 					}
 				}
 			}
 
-			if (task.exitCode !== null) {
+			if (exitedBeforeTimeout && task.exitCode !== null) {
 				// Suppress deferred notification
 				task.notified = true;
 				if (task.notifyTimer) clearTimeout(task.notifyTimer);
