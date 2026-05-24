@@ -917,30 +917,6 @@ export default function (pi: ExtensionAPI) {
 					for (const p of sessionPermissions.allowWrite) lines.push(`    ${p}`);
 				}
 			}
-			const lines: string[] = [];
-			if (!sandboxEnabled) {
-				lines.push("Sandbox: disabled");
-			} else {
-				const eff = getEffectiveConfig(currentSandboxConfig!);
-				lines.push("Sandbox: enabled");
-				lines.push(`  Domains: ${eff.network.allowedDomains.length} allowed`);
-				lines.push(`  Write: ${eff.filesystem.allowWrite.length} paths`);
-				lines.push(`  Read deny: ${eff.filesystem.denyRead?.length ?? 0} paths`);
-			}
-			lines.push("");
-			lines.push("Session permissions:");
-			if (sessionPermissions.allowRead.size === 0 && sessionPermissions.allowWrite.size === 0) {
-				lines.push("  (none)");
-			} else {
-				if (sessionPermissions.allowRead.size > 0) {
-					lines.push(`  Read (${sessionPermissions.allowRead.size}):`);
-					for (const p of sessionPermissions.allowRead) lines.push(`    ${p}`);
-				}
-				if (sessionPermissions.allowWrite.size > 0) {
-					lines.push(`  Write (${sessionPermissions.allowWrite.size}):`);
-					for (const p of sessionPermissions.allowWrite) lines.push(`    ${p}`);
-				}
-			}
 			await pi.sendMessage({
 				customType: "sandbox-status",
 				content: [{ type: "text", text: lines.join("\n") }],
