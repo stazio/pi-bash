@@ -491,10 +491,17 @@ export default function (pi: ExtensionAPI) {
 		description: "Kill a background task by its task_id.",
 		parameters: Type.Object({
 			task_id: Type.String({ description: "Task ID to kill" }),
+			signal: Type.Optional(
+				Type.Union([
+					Type.String({ description: "Signal name (e.g. SIGTERM, SIGHUP, SIGINT)" }),
+					Type.Number({ description: "Signal number (e.g. 15, 1, 2)" }),
+				]),
+			),
 		}),
 
 		async execute(_toolCallId, params) {
-			const { task_id } = params;
+			const { task_id, signal } = params;
+			const sig = signal ?? "SIGKILL";
 			const result = findTaskOrError(task_id);
 			if (result.error) return result.error;
 			const task = result.task;
@@ -508,7 +515,7 @@ export default function (pi: ExtensionAPI) {
 
 			if (!isProcessAlive(task.pid)) {
 				task.exitCode = -1;
-				task.signal = "killed (not found)";
+				task.signal = typeof sig === "number" ? sig.toString() : sig;
 				return {
 					content: [{ type: "text", text: `Task ${task_id} process (PID ${task.pid}) no longer exists.` }],
 					details: {},
@@ -516,17 +523,18 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			try {
-				process.kill(-task.pid, "SIGKILL");
+				process.kill(-task.pid, sig);
 			} catch {
 				try {
-					process.kill(task.pid, "SIGKILL");
+					process.kill(task.pid, sig);
 				} catch {
 					// already dead
 				}
 			}
 
+			const sigLabel = typeof sig === "number" ? sig.toString() : sig;
 			task.exitCode = -1;
-			task.signal = "SIGKILL";
+			task.signal = sigLabel;
 			task.process = null;
 			task.stream?.end(); // flush output file
 			task.stream = null;
@@ -535,13 +543,15 @@ export default function (pi: ExtensionAPI) {
 			persistTasks(pi);
 
 			return {
-				content: [{ type: "text", text: `Task ${task_id} (PID ${task.pid}) killed.` }],
-				details: { task_id },
+				content: [{ type: "text", text: `Task ${task_id} (PID ${task.pid}) sent ${sigLabel}.` }],
+				details: { task_id, signal: sigLabel },
 			};
 		},
 
 		renderCall(args, theme) {
-			return new Text(theme.fg("toolTitle", theme.bold("kill ")) + theme.fg("accent", args.task_id), 0, 0);
+			const sig = args.signal !== undefined ? (typeof args.signal === "number" ? args.signal.toString() : args.signal) : "";
+			const sigText = sig ? theme.fg("dim", ` (${sig})`) : "";
+			return new Text(theme.fg("toolTitle", theme.bold("kill ")) + theme.fg("accent", args.task_id) + sigText, 0, 0);
 		},
 	});
 
