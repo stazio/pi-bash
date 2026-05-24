@@ -1033,6 +1033,11 @@ export default function (pi: ExtensionAPI) {
 
 // Exported for testing
 export {
+	nextId,
+	findTaskOrError,
+	loadSandboxConfig,
+	getConfigPath,
+	updateSandboxConfig,
 	resolvePathForSandbox,
 	truncateOutput,
 	isProcessAlive,

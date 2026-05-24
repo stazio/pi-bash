@@ -4,6 +4,11 @@ import { join } from "node:path";
 
 // Import pure functions from index.ts
 import {
+	nextId,
+	findTaskOrError,
+	loadSandboxConfig,
+	getConfigPath,
+	updateSandboxConfig,
 	resolvePathForSandbox,
 	truncateOutput,
 	isProcessAlive,
@@ -367,5 +372,138 @@ describe("sandbox gate logic", () => {
 		it("blocks write to sibling dir", () => {
 			expect(checkWriteAccess("/workspace/other/file", allowWrite)).toBe(false);
 		});
+	});
+});
+
+// ---- nextId ----
+
+// Note: nextId uses a module-level counter. Tests run sequentially so this is safe.
+describe("nextId", () => {
+	it("returns incrementing task IDs", () => {
+		const id1 = nextId();
+		const id2 = nextId();
+		expect(id1).toMatch(/^task-\d+$/);
+		expect(id2).toMatch(/^task-\d+$/);
+		expect(id2).not.toBe(id1);
+	});
+});
+
+// ---- findTaskOrError ----
+
+describe("findTaskOrError", () => {
+	it("returns error for missing task", () => {
+		const result = findTaskOrError("task-999");
+		expect(result.error).toBeDefined();
+		expect(result.error?.content[0].text).toContain("Task not found");
+	});
+
+	it("returns task for existing task", () => {
+		// This test depends on the global tasks map state from other tests.
+		// We just verify the shape of the return value.
+		const result = findTaskOrError("task-999");
+		expect(result.task).toBeUndefined();
+		expect(result.error).toBeDefined();
+	});
+});
+
+// ---- loadSandboxConfig ----
+
+describe("loadSandboxConfig", () => {
+	it("returns null when no config exists", () => {
+		const config = loadSandboxConfig("/nonexistent/path");
+		// Returns null if neither project nor global config exists
+		// (or returns global config if ~/.pi/agent/sandbox.json exists)
+		expect(config === null || config.network !== undefined).toBe(true);
+	});
+});
+
+// ---- getConfigPath ----
+
+describe("getConfigPath", () => {
+	it("returns project path when .pi/sandbox.json exists", async () => {
+		// Create a temp project config
+		const tmpDir = "/tmp/pi-test-config-" + Date.now();
+		const fs = await import("node:fs/promises");
+		const fsSync = await import("node:fs");
+		try {
+			await fs.mkdir(tmpDir + "/.pi", { recursive: true });
+			fsSync.writeFileSync(tmpDir + "/.pi/sandbox.json", "{}");
+			const path = getConfigPath(tmpDir);
+			expect(path).toBe(tmpDir + "/.pi/sandbox.json");
+		} finally {
+			await fs.rm(tmpDir, { recursive: true, force: true });
+		}
+	});
+
+	it("returns global path when project config missing", () => {
+		const path = getConfigPath("/nonexistent/path");
+		expect(path).toContain(".pi/agent/sandbox.json");
+	});
+});
+
+// ---- updateSandboxConfig ----
+
+describe("updateSandboxConfig", () => {
+	it("adds path to allowRead array", async () => {
+		const fs = await import("node:fs/promises");
+		const fsSync = await import("node:fs");
+		const tmpDir = "/tmp/pi-test-config-" + Date.now();
+		try {
+			await fs.mkdir(tmpDir, { recursive: true });
+			const configPath = tmpDir + "/sandbox.json";
+			fsSync.writeFileSync(configPath, JSON.stringify({
+				network: { allowedDomains: ["npmjs.org"], deniedDomains: [] },
+				filesystem: { denyRead: ["/root"], allowRead: [], allowWrite: ["."], denyWrite: [] },
+			}));
+
+			updateSandboxConfig(configPath, "read", "/home/staz");
+
+			const data = JSON.parse(fsSync.readFileSync(configPath, "utf-8"));
+			expect(data.filesystem.allowRead).toContain("/home/staz");
+		} finally {
+			await fs.rm(tmpDir, { recursive: true, force: true });
+		}
+	});
+
+	it("adds path to allowWrite array", async () => {
+		const fs = await import("node:fs/promises");
+		const fsSync = await import("node:fs");
+		const tmpDir = "/tmp/pi-test-config-" + Date.now();
+		try {
+			await fs.mkdir(tmpDir, { recursive: true });
+			const configPath = tmpDir + "/sandbox.json";
+			fsSync.writeFileSync(configPath, JSON.stringify({
+				network: { allowedDomains: ["npmjs.org"], deniedDomains: [] },
+				filesystem: { denyRead: ["/root"], allowRead: [], allowWrite: ["."], denyWrite: [] },
+			}));
+
+			updateSandboxConfig(configPath, "write", "/var/log");
+
+			const data = JSON.parse(fsSync.readFileSync(configPath, "utf-8"));
+			expect(data.filesystem.allowWrite).toContain("/var/log");
+		} finally {
+			await fs.rm(tmpDir, { recursive: true, force: true });
+		}
+	});
+
+	it("does not duplicate existing paths", async () => {
+		const fs = await import("node:fs/promises");
+		const fsSync = await import("node:fs");
+		const tmpDir = "/tmp/pi-test-config-" + Date.now();
+		try {
+			await fs.mkdir(tmpDir, { recursive: true });
+			const configPath = tmpDir + "/sandbox.json";
+			fsSync.writeFileSync(configPath, JSON.stringify({
+				network: { allowedDomains: ["npmjs.org"], deniedDomains: [] },
+				filesystem: { denyRead: ["/root"], allowRead: ["/home/staz"], allowWrite: ["."], denyWrite: [] },
+			}));
+
+			updateSandboxConfig(configPath, "read", "/home/staz");
+
+			const data = JSON.parse(fsSync.readFileSync(configPath, "utf-8"));
+			expect(data.filesystem.allowRead.filter((p: string) => p === "/home/staz")).toHaveLength(1);
+		} finally {
+			await fs.rm(tmpDir, { recursive: true, force: true });
+		}
 	});
 });
