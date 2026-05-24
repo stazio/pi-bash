@@ -917,11 +917,7 @@ export default function (pi: ExtensionAPI) {
 					for (const p of sessionPermissions.allowWrite) lines.push(`    ${p}`);
 				}
 			}
-			await pi.sendMessage({
-				customType: "sandbox-status",
-				content: [{ type: "text", text: lines.join("\n") }],
-				display: true,
-			}, { triggerTurn: false });
+			ctx.ui.setWidget("sandbox-status", lines.map(l => ctx.ui.theme.fg("dim", l)));
 		},
 	});
 
