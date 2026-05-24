@@ -232,7 +232,7 @@ function updateSandboxConfig(configPath: string, operation: "read" | "write", pa
 async function reinitializeSandbox(ctx: Parameters<Parameters<typeof pi.on>[1]>[0]): Promise<boolean> {
 	if (!currentSandboxConfig) return false;
 	try {
-		await SandboxManager.initialize(getEffectiveConfig(currentSandboxConfig));
+		SandboxManager.updateConfig(getEffectiveConfig(currentSandboxConfig));
 		const netCount = currentSandboxConfig.network.allowedDomains.length;
 		const writeCount = getEffectiveConfig(currentSandboxConfig).filesystem.allowWrite.length;
 		ctx.ui.setStatus(
@@ -874,7 +874,7 @@ export default function (pi: ExtensionAPI) {
 				const updatedConfig = loadSandboxConfig(ctx.cwd);
 				if (updatedConfig) {
 					currentSandboxConfig = updatedConfig;
-					await SandboxManager.initialize(getEffectiveConfig(currentSandboxConfig));
+					SandboxManager.updateConfig(getEffectiveConfig(currentSandboxConfig));
 				}
 			}
 
