@@ -315,6 +315,10 @@ export default function (pi: ExtensionAPI) {
 				if (task.exitCode !== null) {
 					const fullOutput = await readFile(outputFile, "utf-8");
 					try { await rm(tmpDir, { recursive: true, force: true }); } catch {}
+					// Clean up task from map (inline completion, not a background task)
+					tasks.delete(id);
+					lastLogPosition.delete(id);
+					if (task.notifyTimer) clearTimeout(task.notifyTimer);
 					const output = truncateOutput(fullOutput);
 					return {
 						content: [{ type: "text", text: output }],
