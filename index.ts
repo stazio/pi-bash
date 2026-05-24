@@ -263,7 +263,8 @@ export default function (pi: ExtensionAPI) {
 		} else {
 			const config = loadSandboxConfig(ctx.cwd);
 			if (config && (process.platform === "linux" || process.platform === "darwin")) {
-				if (SandboxManager.checkDependencies()) {
+				const deps = SandboxManager.checkDependencies();
+				if (deps.errors.length === 0) {
 					try {
 						await SandboxManager.initialize(config);
 						sandboxEnabled = true;
