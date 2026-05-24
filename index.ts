@@ -208,6 +208,7 @@ function resolvePathForSandbox(p: string): string {
 	// Same logic as sandbox-runtime's normalizePathForSandbox
 	if (p === '~') return homedir();
 	if (p.startsWith('~/')) return homedir() + p.slice(1);
+	if (p === ".") return process.cwd();
 	if (p.startsWith('./') || p.startsWith('../')) return join(process.cwd(), p);
 	return p;
 }
