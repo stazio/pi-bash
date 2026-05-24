@@ -889,94 +889,91 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
-	// ---- /sandbox ----
-	pi.registerCommand("sandbox", {
-		description: "Toggle sandbox on/off or show current state",
-		async execute(args, ctx) {
-			const status = args[0];
-
-			if (status === "on") {
-				if (sandboxEnabled) {
-					ctx.ui.notify("Sandbox is already enabled", "info");
-				} else {
-					const config = loadSandboxConfig(ctx.cwd);
-					if (!config) {
-						ctx.ui.notify("No sandbox config found (create .pi/sandbox.json or ~/.pi/agent/sandbox.json)", "warning");
-						return;
-					}
-					try {
-						currentSandboxConfig = config;
-						SandboxManager.updateConfig(getEffectiveConfig(currentSandboxConfig));
-						sandboxEnabled = true;
-						const netCount = currentSandboxConfig.network.allowedDomains.length;
-						const writeCount = getEffectiveConfig(currentSandboxConfig).filesystem.allowWrite.length;
-						ctx.ui.setStatus("sandbox", ctx.ui.theme.fg("accent", `🔒 Sandbox: ${netCount} domains, ${writeCount} write paths`));
-						ctx.ui.notify("Sandbox enabled", "success");
-					} catch (err) {
-						ctx.ui.notify(`Sandbox init failed: ${err instanceof Error ? err.message : err}`, "error");
-					}
-				}
-			} else if (status === "off") {
-				if (!sandboxEnabled) {
-					ctx.ui.notify("Sandbox is already disabled", "info");
-				} else {
-					sandboxEnabled = false;
-					ctx.ui.setStatus("sandbox", "");
-					ctx.ui.notify("Sandbox disabled", "warning");
-				}
+	// ---- /sandbox-status ----
+	pi.registerCommand("sandbox-status", {
+		description: "Show current sandbox state and session permissions",
+		async handler(_args, ctx) {
+			const lines: string[] = [];
+			if (!sandboxEnabled) {
+				lines.push("Sandbox: disabled");
 			} else {
-				// Show status
-				if (!sandboxEnabled) {
-					ctx.ui.notify("Sandbox: disabled", "info");
-					return;
-				}
 				const eff = getEffectiveConfig(currentSandboxConfig!);
-				const lines = [
-					"Sandbox: enabled",
-					`  Domains: ${eff.network.allowedDomains.length} allowed`,
-					`  Write: ${eff.filesystem.allowWrite.length} paths`,
-					`  Read deny: ${eff.filesystem.denyRead?.length ?? 0} paths`,
-					`  Session perms: ${sessionPermissions.allowRead.size} read, ${sessionPermissions.allowWrite.size} write`,
-				];
-				ctx.ui.setWidget("sandbox-status", lines);
+				lines.push("Sandbox: enabled");
+				lines.push(`  Domains: ${eff.network.allowedDomains.length} allowed`);
+				lines.push(`  Write: ${eff.filesystem.allowWrite.length} paths`);
+				lines.push(`  Read deny: ${eff.filesystem.denyRead?.length ?? 0} paths`);
+			}
+			lines.push("");
+			lines.push("Session permissions:");
+			if (sessionPermissions.allowRead.size === 0 && sessionPermissions.allowWrite.size === 0) {
+				lines.push("  (none)");
+			} else {
+				if (sessionPermissions.allowRead.size > 0) {
+					lines.push(`  Read (${sessionPermissions.allowRead.size}):`);
+					for (const p of sessionPermissions.allowRead) lines.push(`    ${p}`);
+				}
+				if (sessionPermissions.allowWrite.size > 0) {
+					lines.push(`  Write (${sessionPermissions.allowWrite.size}):`);
+					for (const p of sessionPermissions.allowWrite) lines.push(`    ${p}`);
+				}
+			}
+			ctx.ui.setWidget("sandbox-status", lines);
+		},
+	});
+
+	// ---- /sandbox-enable ----
+	pi.registerCommand("sandbox-enable", {
+		description: "Enable the sandbox (requires .pi/sandbox.json or ~/.pi/agent/sandbox.json)",
+		async handler(_args, ctx) {
+			if (sandboxEnabled) {
+				ctx.ui.notify("Sandbox is already enabled", "info");
+				return;
+			}
+			const config = loadSandboxConfig(ctx.cwd);
+			if (!config) {
+				ctx.ui.notify("No sandbox config found (create .pi/sandbox.json or ~/.pi/agent/sandbox.json)", "warning");
+				return;
+			}
+			try {
+				currentSandboxConfig = config;
+				SandboxManager.updateConfig(getEffectiveConfig(currentSandboxConfig));
+				sandboxEnabled = true;
+				const netCount = currentSandboxConfig.network.allowedDomains.length;
+				const writeCount = getEffectiveConfig(currentSandboxConfig).filesystem.allowWrite.length;
+				ctx.ui.setStatus("sandbox", ctx.ui.theme.fg("accent", `🔒 Sandbox: ${netCount} domains, ${writeCount} write paths`));
+				ctx.ui.notify("Sandbox enabled", "success");
+			} catch (err) {
+				ctx.ui.notify(`Sandbox init failed: ${err instanceof Error ? err.message : err}`, "error");
 			}
 		},
 	});
 
-	// ---- /sandbox-perms ----
-	pi.registerCommand("sandbox-perms", {
-		description: "View or clear session-level sandbox permissions",
-		async execute(args, ctx) {
-			const action = args[0];
-
-			if (action === "clear") {
-				const hadRead = sessionPermissions.allowRead.size;
-				const hadWrite = sessionPermissions.allowWrite.size;
-				sessionPermissions.allowRead.clear();
-				sessionPermissions.allowWrite.clear();
-				if (sandboxEnabled && currentSandboxConfig) {
-					await reinitializeSandbox(ctx);
-				}
-				ctx.ui.notify(`Cleared ${hadRead} read + ${hadWrite} write session permissions`, "success");
-			} else {
-				// Show permissions
-				const lines: string[] = ["Session sandbox permissions:"];
-				if (sessionPermissions.allowRead.size === 0 && sessionPermissions.allowWrite.size === 0) {
-					lines.push("  (none)");
-				} else {
-					if (sessionPermissions.allowRead.size > 0) {
-						lines.push(`  Read (${sessionPermissions.allowRead.size}):`);
-						for (const p of sessionPermissions.allowRead) lines.push(`    ${p}`);
-					}
-					if (sessionPermissions.allowWrite.size > 0) {
-						lines.push(`  Write (${sessionPermissions.allowWrite.size}):`);
-						for (const p of sessionPermissions.allowWrite) lines.push(`    ${p}`);
-					}
-				}
-				lines.push("");
-				lines.push("Use /sandbox-perms clear to remove all session permissions");
-				ctx.ui.setWidget("sandbox-perms", lines);
+	// ---- /sandbox-disable ----
+	pi.registerCommand("sandbox-disable", {
+		description: "Disable the sandbox (bash commands will run without restrictions)",
+		async handler(_args, ctx) {
+			if (!sandboxEnabled) {
+				ctx.ui.notify("Sandbox is already disabled", "info");
+				return;
 			}
+			sandboxEnabled = false;
+			ctx.ui.setStatus("sandbox", "");
+			ctx.ui.notify("Sandbox disabled", "warning");
+		},
+	});
+
+	// ---- /sandbox-clear ----
+	pi.registerCommand("sandbox-clear", {
+		description: "Clear all session-level sandbox permissions (persisted rules in sandbox.json are unaffected)",
+		async handler(_args, ctx) {
+			const hadRead = sessionPermissions.allowRead.size;
+			const hadWrite = sessionPermissions.allowWrite.size;
+			sessionPermissions.allowRead.clear();
+			sessionPermissions.allowWrite.clear();
+			if (sandboxEnabled && currentSandboxConfig) {
+				await reinitializeSandbox(ctx);
+			}
+			ctx.ui.notify(`Cleared ${hadRead} read + ${hadWrite} write session permissions`, "success");
 		},
 	});
 }
