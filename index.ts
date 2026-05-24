@@ -21,7 +21,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { createWriteStream } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 import { SandboxManager } from "@anthropic-ai/sandbox-runtime";
 import type { SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
@@ -166,20 +166,27 @@ function createTaskFromSaved(t: { id: string; command: string; pid: number; star
 }
 
 function loadSandboxConfig(cwd: string): SandboxRuntimeConfig | null {
-	const configPath = join(cwd, ".pi", "sandbox.json");
-	if (!existsSync(configPath)) return null;
-	try {
-		const data = JSON.parse(readFileSync(configPath, "utf-8"));
-		// Merge with defaults
-		return {
-			network: { ...DEFAULT_SANDBOX_CONFIG.network, ...data.network },
-			filesystem: { ...DEFAULT_SANDBOX_CONFIG.filesystem, ...data.filesystem },
-			...(data.ignoreViolations && { ignoreViolations: data.ignoreViolations }),
-			...(data.enableWeakerNestedSandbox !== undefined && { enableWeakerNestedSandbox: data.enableWeakerNestedSandbox }),
-		};
-	} catch {
-		return null;
+	// Check project-local config first, then global
+	const paths = [
+		join(cwd, ".pi", "sandbox.json"),
+		join(homedir(), ".pi", "agent", "sandbox.json"),
+	];
+	for (const configPath of paths) {
+		if (!existsSync(configPath)) continue;
+		try {
+			const data = JSON.parse(readFileSync(configPath, "utf-8"));
+			// Merge with defaults
+			return {
+				network: { ...DEFAULT_SANDBOX_CONFIG.network, ...data.network },
+				filesystem: { ...DEFAULT_SANDBOX_CONFIG.filesystem, ...data.filesystem },
+				...(data.ignoreViolations && { ignoreViolations: data.ignoreViolations }),
+				...(data.enableWeakerNestedSandbox !== undefined && { enableWeakerNestedSandbox: data.enableWeakerNestedSandbox }),
+			};
+		} catch {
+			continue;
+		}
 	}
+	return null;
 }
 
 export default function (pi: ExtensionAPI) {
