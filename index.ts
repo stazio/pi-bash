@@ -538,7 +538,7 @@ export default function (pi: ExtensionAPI) {
 			let text = output;
 			if (result.code !== 0) {
 				text = `${output}\n\nexit code: ${result.code}`;
-				if (sandboxEnabled && (output.includes("Read-only file system") || output.includes("Permission denied"))) {
+				if (sandboxEnabled && (output.includes("Read-only file system") || output.includes("Permission denied") || output.includes("No such file or directory"))) {
 					text += "\n\n<sandbox_blocked>Use sandbox_ask to request permission for this path.</sandbox_blocked>";
 				}
 			}
