@@ -331,6 +331,7 @@ export default function (pi: ExtensionAPI) {
 
 				// Task is running in background — notify when it completes
 				proc.once("exit", () => {
+					if (task.notified) return; // killed by bash2_kill, skip notification
 					const timer = setTimeout(() => {
 						if (task.notified) return;
 						task.notified = true;
