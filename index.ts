@@ -22,7 +22,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createWriteStream } from "node:fs";
 import { tmpdir, homedir } from "node:os";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { SandboxManager } from "@anthropic-ai/sandbox-runtime";
 import type { SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
 
@@ -825,7 +825,7 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "sandbox_ask",
 		label: "Sandbox Permission",
-		description: "Request permission to read or write a file or directory that is blocked by the sandbox. Decide whether you need access to just the specific file or the entire parent directory — requesting a directory is broader but may be needed if you'll access multiple files there.",
+		description: "Request permission to read or write a file or directory that is blocked by the sandbox. Use 'directory' scope for the parent directory — this is almost always what you need since the sandbox blocks entire mount points. Use 'file' only if you need to mask a single sensitive file.",
 		parameters: Type.Object({
 			path: Type.String({ description: "File or directory path to request access to" }),
 			operation: Type.Enum({ read: "read", write: "write" }, { description: "Whether you need to read or write this path" }),
@@ -835,7 +835,9 @@ export default function (pi: ExtensionAPI) {
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			const { path, operation, scope } = params;
 			const resolved = resolvePathForSandbox(path);
-			const targetPath = scope === "directory" ? join(resolved, "..") : resolved;
+			// For file scope, the parent directory needs to be writable/readable
+			// For directory scope, the directory itself
+			const targetPath = scope === "file" ? path.dirname(resolved) : resolved;
 
 			const opLabel = operation === "read" ? "Read" : "Write";
 			const scopeLabel = scope === "file" ? "file" : "directory";
