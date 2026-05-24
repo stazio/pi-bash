@@ -1,12 +1,12 @@
 /**
- * Bash2 Extension — bash with background task support.
+ * Bash Extension — bash with background task support.
  *
  * Tools:
- *   bash2         — run a command (foreground or background)
- *   bash2_tasks   — list all background tasks
- *   bash2_logs    — get output from a background task
- *   bash2_kill    — kill a background task
- *   bash2_wait    — wait for a task to complete (max 15s)
+ *   bash         — run a command (foreground or background)
+ *   bash_tasks   — list all background tasks
+ *   bash_logs    — get output from a background task
+ *   bash_kill    — kill a background task
+ *   bash_wait    — wait for a task to complete (max 15s)
  *
  * Background tasks:
  *   - Persisted via session entries (survive /reload)
@@ -57,14 +57,14 @@ interface BackgroundTask {
 	signal: string | null;
 	outputFile: string; // path to output file
 	notified: boolean; // true if completion notification was sent or suppressed
-	notifyTimer: NodeJS.Timeout | null; // timer for deferred notification, cleared by bash2_wait/kill
+	notifyTimer: NodeJS.Timeout | null; // timer for deferred notification, cleared by bash_wait/kill
 	process: ChildProcess | null; // not serialized, set on re-attach
 	stream: ReturnType<typeof createWriteStream> | null; // write stream, ended on exit/kill
 }
 
 // Per-task cursor: character offset in output file for incremental reading
 const lastLogPosition = new Map<string, number>();
-// Task IDs dismissed by bash2_tasks (survive reload)
+// Task IDs dismissed by bash_tasks (survive reload)
 const dismissedIds = new Set<string>();
 
 let tasks = new Map<string, BackgroundTask>();
@@ -124,8 +124,8 @@ function persistTasks(pi: ExtensionAPI) {
 			signal: t.signal,
 			outputFile: t.outputFile,
 		}));
-		pi.appendEntry("bash2-tasks", data);
-		pi.appendEntry("bash2-dismissed", Array.from(dismissedIds));
+		pi.appendEntry("bash-tasks", data);
+		pi.appendEntry("bash-dismissed", Array.from(dismissedIds));
 	}, 100);
 }
 
@@ -210,7 +210,7 @@ export default function (pi: ExtensionAPI) {
 		}> = [];
 
 		for (const entry of branchEntries) {
-			if (entry.type === "custom" && entry.customType === "bash2-tasks" && entry.data) {
+			if (entry.type === "custom" && entry.customType === "bash-tasks" && entry.data) {
 				const data = entry.data as typeof savedData;
 				if (Array.isArray(data)) {
 					savedData.push(...data);
@@ -224,7 +224,7 @@ export default function (pi: ExtensionAPI) {
 
 		// Restore dismissed IDs
 		for (const entry of branchEntries) {
-			if (entry.type === "custom" && entry.customType === "bash2-dismissed" && entry.data) {
+			if (entry.type === "custom" && entry.customType === "bash-dismissed" && entry.data) {
 				const data = entry.data as string[];
 				if (Array.isArray(data)) {
 					for (const id of data) dismissedIds.add(id);
@@ -313,17 +313,17 @@ export default function (pi: ExtensionAPI) {
 		}
 	});
 
-	// ---- bash2 ----
+	// ---- bash ----
 	pi.registerTool({
-		name: "bash2",
-		label: "Bash2 (sandboxed)",
+		name: "bash",
+		label: "Bash (sandboxed)",
 		description:
-			"Execute a bash command. You are responsible for actively managing long-running tasks: use bash2_wait to block for completion, bash2_logs to read output incrementally, bash2_tasks to list running jobs, and bash2_kill to stop them.",
+			"Execute a bash command. You are responsible for actively managing long-running tasks: use bash_wait to block for completion, bash_logs to read output incrementally, bash_tasks to list running jobs, and bash_kill to stop them.",
 
 		parameters: Type.Object({
 			command: Type.String({ description: "Bash command to execute" }),
 			timeout: Type.Optional(
-				Type.Number({ minimum: 1, maximum: 15, description: "When provided, runs the command in the background instead. Min 1s, max 15s. Returns task_id immediately. Manage with bash2_tasks, bash2_logs, bash2_kill, bash2_wait." }),
+				Type.Number({ minimum: 1, maximum: 15, description: "When provided, runs the command in the background instead. Min 1s, max 15s. Returns task_id immediately. Manage with bash_tasks, bash_logs, bash_kill, bash_wait." }),
 			),
 		}),
 
@@ -421,19 +421,19 @@ export default function (pi: ExtensionAPI) {
 				const fileContent = await readFile(outputFile, "utf-8");
 				const initialOutput = fileContent.trim();
 
-				// Advance log cursor past initial output so bash2_logs doesn't repeat it
+				// Advance log cursor past initial output so bash_logs doesn't repeat it
 				lastLogPosition.set(id, fileContent.length);
 
 				// Task is running in background — notify when it completes
 				proc.once("exit", () => {
-					if (task.notified) return; // killed by bash2_kill, skip notification
+					if (task.notified) return; // killed by bash_kill, skip notification
 					const timer = setTimeout(() => {
 						if (task.notified) return;
 						task.notified = true;
 						task.notifyTimer = null;
 						pi.sendMessage(
 							{
-								customType: "bash2-notification",
+								customType: "bash-notification",
 								content: `Background task ${id} ("${command.slice(0, 80)}") finished with exit code ${task.exitCode ?? "signal " + task.signal}. Output: ${outputFile}`,
 								display: true,
 							},
@@ -447,7 +447,7 @@ export default function (pi: ExtensionAPI) {
 				if (initialOutput) {
 					responseText += `\n\nOutput so far:\n${initialOutput}`;
 					}
-				responseText += `\n\nUse bash2_logs to check output, bash2_wait to wait for completion, bash2_kill to stop it.`;
+				responseText += `\n\nUse bash_logs to check output, bash_wait to wait for completion, bash_kill to stop it.`;
 
 				return {
 					content: [{ type: "text", text: responseText }],
@@ -490,10 +490,10 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
-	// ---- bash2_tasks ----
+	// ---- bash_tasks ----
 	pi.registerTool({
-		name: "bash2_tasks",
-		label: "Bash2 Tasks",
+		name: "bash_tasks",
+		label: "Bash Tasks",
 		description: "List all background tasks and their status (running, completed, killed).",
 		parameters: Type.Object({}),
 
@@ -539,14 +539,14 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
-	// ---- bash2_logs ----
+	// ---- bash_logs ----
 	pi.registerTool({
-		name: "bash2_logs",
-		label: "Bash2 Logs",
+		name: "bash_logs",
+		label: "Bash Logs",
 		description:
 			"Get new output from a background task since the last call. For reading specific line ranges, use the read tool on the output file.",
 		parameters: Type.Object({
-			task_id: Type.String({ description: "Task ID (from bash2 or bash2_tasks)" }),
+			task_id: Type.String({ description: "Task ID (from bash or bash_tasks)" }),
 		}),
 
 		async execute(_toolCallId, params) {
@@ -582,10 +582,10 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
-	// ---- bash2_kill ----
+	// ---- bash_kill ----
 	pi.registerTool({
-		name: "bash2_kill",
-		label: "Bash2 Kill",
+		name: "bash_kill",
+		label: "Bash Kill",
 		description: "Kill a background task by its task_id.",
 		parameters: Type.Object({
 			task_id: Type.String({ description: "Task ID to kill" }),
@@ -653,10 +653,10 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
-	// ---- bash2_wait ----
+	// ---- bash_wait ----
 	pi.registerTool({
-		name: "bash2_wait",
-		label: "Bash2 Wait",
+		name: "bash_wait",
+		label: "Bash Wait",
 		description:
 			"Wait for a background task to complete and return its full output. Blocks for up to 15 seconds. If the task is still running after 15s, returns output so far with a note.",
 		parameters: Type.Object({
@@ -738,7 +738,7 @@ export default function (pi: ExtensionAPI) {
 				content: [
 					{
 						type: "text",
-						text: `[${task_id}] Still running (PID ${task.pid})\nOutput file: ${task.outputFile}\n\nOutput so far:\n${output}\n\nCall bash2_wait again later or use bash2_logs to check progress.`,
+						text: `[${task_id}] Still running (PID ${task.pid})\nOutput file: ${task.outputFile}\n\nOutput so far:\n${output}\n\nCall bash_wait again later or use bash_logs to check progress.`,
 					},
 				],
 				details: { task_id, stillRunning: true, outputFile: task.outputFile },
