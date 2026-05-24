@@ -2,7 +2,7 @@ import { Type } from "typebox";
 import { Text } from "@earendil-works/pi-tui";
 import { readFile } from "node:fs/promises";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { lastLogPosition } from "../state";
+import { lastLogPosition, isProcessAlive } from "../state";
 import { findTaskOrError } from "../utils";
 
 export function registerBashLogsTool(pi: ExtensionAPI) {
@@ -30,7 +30,11 @@ export function registerBashLogsTool(pi: ExtensionAPI) {
 				output = "(no new output)";
 			}
 
-			const status = task.exitCode !== null ? `done (exit ${task.exitCode})` : "running";
+			const status = task.exitCode !== null
+				? `done (exit ${task.exitCode})`
+				: isProcessAlive(task.pid)
+					? "running"
+					: "done (process gone)";
 
 			return {
 				content: [

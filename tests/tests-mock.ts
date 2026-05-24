@@ -524,3 +524,39 @@ describe("bash tool — empty output", () => {
 		expect(result.content[0].text).not.toBe("");
 	});
 });
+
+describe("bash_logs — status", () => {
+	it("shows 'done (process gone)' when exitCode is null but PID is dead", async () => {
+		const mock = createMockPi();
+		extensionFactory(mock);
+		const tool = getTool(mock, "bash_logs");
+		expect(tool).toBeDefined();
+
+		const outputFile = join(process.cwd(), ".test-output.log");
+		await fs.writeFile(outputFile, "");
+
+		const { tasks, lastLogPosition } = await import("../src/state");
+		tasks.set("task-999", {
+			id: "task-999",
+			command: "sleep 120",
+			pid: 999999,
+			startedAt: Date.now(),
+			exitCode: null,
+			signal: null,
+			outputFile,
+			notified: false,
+			notifyTimer: null,
+			process: null,
+			stream: null,
+		});
+		lastLogPosition.set("task-999", 0);
+
+		const result = await tool!.execute("tc-1", { task_id: "task-999" }, null);
+		expect(result.content[0].text).toContain("done (process gone)");
+		expect(result.content[0].text).not.toContain("running");
+
+		tasks.delete("task-999");
+		lastLogPosition.delete("task-999");
+		await fs.rm(outputFile, { force: true });
+	});
+});
