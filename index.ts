@@ -213,6 +213,12 @@ function resolvePathForSandbox(p: string): string {
 	return p;
 }
 
+/** Check if targetPath is under (or equal to) parent */
+function isPathUnder(targetPath: string, parent: string): boolean {
+	const sep = parent === "/" ? "/" : parent + "/";
+	return targetPath.startsWith(sep) || targetPath === parent;
+}
+
 function getConfigPath(cwd: string): string {
 	const local = join(cwd, ".pi", "sandbox.json");
 	if (existsSync(local)) return local;
@@ -408,13 +414,8 @@ export default function (pi: ExtensionAPI) {
 			// Read: block if path is under a denyRead directory (unless under an allowRead exception)
 			if (tool === "read") {
 				for (const denied of denyRead) {
-					const sep = denied === "/" ? "/" : denied + "/";
-					if (targetPath.startsWith(sep) || targetPath === denied) {
-						// Check if an allowRead exception covers this path
-						const excepted = allowRead.some(ar => {
-							const arSep = ar === "/" ? "/" : ar + "/";
-							return targetPath.startsWith(arSep) || targetPath === ar;
-						});
+					if (isPathUnder(targetPath, denied)) {
+						const excepted = allowRead.some(ar => isPathUnder(targetPath, ar));
 						if (!excepted) {
 							return { block: true, reason: `Blocked by sandbox: ${targetPath} is in denied read path ${denied}. Use sandbox_ask to request permission.` };
 						}
@@ -424,11 +425,7 @@ export default function (pi: ExtensionAPI) {
 
 			// Write/edit: block if path is NOT under an allowed write directory
 			if (tool === "write" || tool === "edit") {
-				const allowed = allowWrite.some(aw => {
-					const sep = aw === "/" ? "/" : aw + "/";
-					return targetPath.startsWith(sep) || targetPath === aw;
-				});
-				if (!allowed) {
+				if (!allowWrite.some(aw => isPathUnder(targetPath, aw))) {
 					return { block: true, reason: `Blocked by sandbox: ${targetPath} is not in allowed write paths. Use sandbox_ask to request permission.` };
 				}
 			}
@@ -1033,3 +1030,16 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 }
+
+// Exported for testing
+export {
+	resolvePathForSandbox,
+	truncateOutput,
+	isProcessAlive,
+	formatTaskLine,
+	createTaskFromSaved,
+	getEffectiveConfig,
+	isPathUnder,
+	MAX_LINES,
+	MAX_BYTES,
+};

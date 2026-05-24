@@ -3,6 +3,9 @@
 	"private": true,
 	"version": "0.1.0",
 	"type": "module",
+	"scripts": {
+		"test": "vitest --run"
+	},
 	"pi": {
 		"extensions": [
 			"./index.ts"
@@ -10,10 +13,17 @@
 	},
 	"dependencies": {
 		"@anthropic-ai/sandbox-runtime": "file:../sandbox-runtime",
+		"@earendil-works/pi-coding-agent": "^0.75.5",
+		"@earendil-works/pi-tui": "^0.75.5",
 		"@pondwader/socks5-server": "^1.0.10",
 		"commander": "^14.0.3",
 		"node-forge": "^1.4.0",
 		"shell-quote": "^1.8.4",
+		"typebox": "^1.1.38",
 		"zod": "^4.4.3"
+	},
+	"devDependencies": {
+		"@types/node": "^25.9.1",
+		"vitest": "^4.1.7"
 	}
 }
