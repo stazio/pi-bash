@@ -602,6 +602,25 @@ export default function (pi: ExtensionAPI) {
 				};
 			}
 
+			// Final liveness check: process may have died but exit handler hasn't fired
+			if (!isProcessAlive(task.pid)) {
+				task.exitCode = task.exitCode ?? -1;
+				task.signal = task.signal ?? "gone";
+				task.notified = true;
+				if (task.notifyTimer) clearTimeout(task.notifyTimer);
+				const fullOutput = await readFile(task.outputFile, "utf-8");
+				const output = truncateOutput(fullOutput);
+				return {
+					content: [
+						{
+							type: "text",
+							text: `[${task_id}] Completed (exit ${task.exitCode})\nOutput file: ${task.outputFile}\n${output}`,
+						},
+					],
+					details: { task_id, exitCode: task.exitCode, outputFile: task.outputFile },
+				};
+			}
+
 			// Still running after 15s — return what we have
 			const currentOutput = await readFile(task.outputFile, "utf-8");
 			const output = truncateOutput(currentOutput);
