@@ -511,3 +511,16 @@ describe("session_start", () => {
 		expect(ctx.ui.notify).toHaveBeenCalledWith("Sandbox disabled via --no-sandbox", "warning");
 	});
 });
+
+describe("bash tool — empty output", () => {
+	it("returns non-empty text when command produces no output", async () => {
+		const mock = createMockPi();
+		mock.exec = vi.fn().mockResolvedValue({ code: 0, stdout: "", stderr: "" });
+		extensionFactory(mock);
+		const tool = getTool(mock, "bash");
+		expect(tool).toBeDefined();
+
+		const result = await tool!.execute("tc-1", { command: "true" }, null, null, createMockContext());
+		expect(result.content[0].text).not.toBe("");
+	});
+});

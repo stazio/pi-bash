@@ -52,7 +52,7 @@ export function registerBashTool(pi: ExtensionAPI) {
 			const fullOutput = stdout + stderr;
 			const output = truncateOutput(fullOutput);
 
-			let text = output;
+			let text = output || "(no output)";
 			if (result.code !== 0) {
 				text = `${output}\n\nexit code: ${result.code}`;
 				if (app.sandboxEnabled && (output.includes("Read-only file system") || output.includes("Permission denied") || output.includes("No such file or directory"))) {
