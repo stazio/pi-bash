@@ -919,7 +919,6 @@ export default function (pi: ExtensionAPI) {
 			}
 			await pi.sendMessage({
 				content: [{ type: "text", text: lines.join("\n") }],
-				steering: true,
 			});
 		},
 	});
