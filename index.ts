@@ -917,9 +917,12 @@ export default function (pi: ExtensionAPI) {
 					for (const p of sessionPermissions.allowWrite) lines.push(`    ${p}`);
 				}
 			}
-			await pi.sendMessage({
-				content: [{ type: "text", text: lines.join("\n") }],
-			});
+			if (!sandboxEnabled) {
+				ctx.ui.notify("Sandbox: disabled", "info");
+				return;
+			}
+			const eff = getEffectiveConfig(currentSandboxConfig!);
+			ctx.ui.notify(`Sandbox: ${eff.network.allowedDomains.length} domains, ${eff.filesystem.allowWrite.length} write paths, ${sessionPermissions.allowRead.size + sessionPermissions.allowWrite.size} session perms`, "info");
 		},
 	});
 
