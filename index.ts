@@ -35,7 +35,8 @@ interface BackgroundTask {
 	exitCode: number | null;
 	signal: string | null;
 	outputFile: string; // path to output file
-	notified: boolean; // true if completion notification was sent
+	notified: boolean; // true if completion notification was sent or suppressed
+	notifyTimer: NodeJS.Timeout | null; // timer for deferred notification, cleared by bash2_wait/kill
 	process: ChildProcess | null; // not serialized, set on re-attach
 }
 
@@ -137,16 +138,7 @@ export default function (pi: ExtensionAPI) {
 			if (dismissedIds.has(t.id)) continue;
 			// Only re-attach if process is still alive
 			if (t.exitCode === null && isProcessAlive(t.pid)) {
-				// Re-attach by spawning a new reference to the PID
-				// We can't re-attach streams, so we continue capturing from now
-				const proc = spawn("cat", [], {
-					stdio: ["ignore", "pipe", "pipe"],
-					pid: t.pid,
-				});
-				// Actually we can't re-attach to an existing process's streams.
-				// Kill the dummy cat and track the real process by PID only.
-				proc.kill();
-
+				// Can't re-attach streams, track by PID only
 				const task: BackgroundTask = {
 					id: t.id,
 					command: t.command,
@@ -156,6 +148,7 @@ export default function (pi: ExtensionAPI) {
 					signal: t.signal,
 					outputFile: t.outputFile,
 					notified: false,
+					notifyTimer: null,
 					process: null,
 				};
 				tasks.set(t.id, task);
@@ -177,6 +170,7 @@ export default function (pi: ExtensionAPI) {
 					signal: t.signal,
 					outputFile: t.outputFile,
 					notified: false,
+					notifyTimer: null,
 					process: null,
 				};
 				tasks.set(t.id, task);
@@ -212,6 +206,8 @@ export default function (pi: ExtensionAPI) {
 						}
 					}
 				}
+				// Clean up output file
+				try { await rm(task.outputFile, { recursive: true, force: true }); } catch {}
 			}
 		}
 	});
@@ -258,6 +254,7 @@ export default function (pi: ExtensionAPI) {
 					signal: null,
 					outputFile,
 					notified: false,
+					notifyTimer: null,
 					process: proc,
 				};
 
@@ -310,11 +307,11 @@ export default function (pi: ExtensionAPI) {
 				lastLogPosition.set(id, fileContent.length);
 
 				// Task is running in background — notify when it completes
-				// Defer to let bash2_wait claim the result first
 				proc.once("exit", () => {
-					setTimeout(() => {
+					const timer = setTimeout(() => {
 						if (task.notified) return;
 						task.notified = true;
+						task.notifyTimer = null;
 						pi.sendMessage(
 							{
 								customType: "bash2-notification",
@@ -324,9 +321,10 @@ export default function (pi: ExtensionAPI) {
 							{ deliverAs: "steer", triggerTurn: false },
 						);
 					}, 1000);
+					task.notifyTimer = timer;
 				});
 
-				let responseText = `Background task started: ${id}\nCommand: ${command}\nPID: ${proc.pid}\nOutput file: ${outputFile}\n\nStill running`;
+				let responseText = `Background task started: ${id}\nPID: ${proc.pid}\nOutput file: ${outputFile}\n\nStill running`;
 				if (initialOutput) {
 					responseText += `\n\nOutput so far:\n${initialOutput}`;
 					}
@@ -391,8 +389,8 @@ export default function (pi: ExtensionAPI) {
 					dismissedIds.add(id);
 					tasks.delete(id);
 					lastLogPosition.delete(id);
-					// Clean up output file
-					try { await rm(task.outputFile, { recursive: true, force: true }); } catch {}
+					// Clean up output file dir (not the file itself — agent may still read it)
+					// Files are cleaned up on session quit instead
 				}
 			}
 			persistTasks(pi);
@@ -526,6 +524,8 @@ export default function (pi: ExtensionAPI) {
 			task.exitCode = -1;
 			task.signal = "SIGKILL";
 			task.process = null;
+			task.notified = true; // suppress deferred notification
+			if (task.notifyTimer) clearTimeout(task.notifyTimer);
 			persistTasks(pi);
 
 			return {
@@ -563,13 +563,14 @@ export default function (pi: ExtensionAPI) {
 			if (task.exitCode !== null) {
 				// Already done — suppress deferred notification
 				task.notified = true;
+				if (task.notifyTimer) clearTimeout(task.notifyTimer);
 				const fullOutput = await readFile(task.outputFile, "utf-8");
 				const { output } = truncateOutput(fullOutput);
 				return {
 					content: [
 						{
 							type: "text",
-							text: `[${task_id}] Completed (exit ${task.exitCode})\nCommand: ${task.command}\nOutput file: ${task.outputFile}\n${output}`,
+							text: `[${task_id}] Completed (exit ${task.exitCode})Output file: ${task.outputFile}\n${output}`,
 						},
 					],
 					details: { task_id, exitCode: task.exitCode, outputFile: task.outputFile },
@@ -597,13 +598,14 @@ export default function (pi: ExtensionAPI) {
 
 			if (task.exitCode !== null) {
 				task.notified = true; // suppress deferred notification
+				if (task.notifyTimer) clearTimeout(task.notifyTimer);
 				const fullOutput = await readFile(task.outputFile, "utf-8");
 				const { output } = truncateOutput(fullOutput);
 				return {
 					content: [
 						{
 							type: "text",
-							text: `[${task_id}] Completed (exit ${task.exitCode})\nCommand: ${task.command}\nOutput file: ${task.outputFile}\n${output}`,
+							text: `[${task_id}] Completed (exit ${task.exitCode})Output file: ${task.outputFile}\n${output}`,
 						},
 					],
 					details: { task_id, exitCode: task.exitCode, outputFile: task.outputFile },
@@ -618,7 +620,7 @@ export default function (pi: ExtensionAPI) {
 				content: [
 					{
 						type: "text",
-						text: `[${task_id}] Still running (PID ${task.pid})\nCommand: ${task.command}\nOutput file: ${task.outputFile}\n\nOutput so far:\n${output}\n\nCall bash2_wait again later or use bash2_logs to check progress.`,
+						text: `[${task_id}] Still running (PID ${task.pid})Output file: ${task.outputFile}\n\nOutput so far:\n${output}\n\nCall bash2_wait again later or use bash2_logs to check progress.`,
 					},
 				],
 				details: { task_id, stillRunning: true, outputFile: task.outputFile },
