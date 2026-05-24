@@ -407,7 +407,7 @@ export default function (pi: ExtensionAPI) {
 					// PID gone but exit handler hasn't fired yet — mark it
 					if (task.exitCode === null) {
 						task.exitCode = -1;
-						task.signal = "gone";
+						if (!task.signal) task.signal = "gone";
 					}
 					// Clear pending notification timer to prevent leak
 					if (task.notifyTimer) clearTimeout(task.notifyTimer);
