@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 // Mock spawn to emit exit immediately with empty output
+// Configurable per-test via setMockExitCode() and setMockDelayExit()
+let mockExitCode = 0;
+let mockDelayExitMs = 0; // 0 = immediate, >0 = delay (useful for timeout tests)
 const mockStream = {
 	write: vi.fn(),
 	end: vi.fn(),
@@ -12,14 +15,29 @@ const mockProc = {
 	stdout: { pipe: vi.fn(), on: vi.fn() },
 	stderr: { pipe: vi.fn(), on: vi.fn() },
 	on: vi.fn((event: string, cb: (...args: any[]) => void) => {
-		if (event === "exit") setImmediate(() => cb(0, null));
+		if (event === "exit") {
+			if (mockDelayExitMs > 0) {
+				setTimeout(() => cb(mockExitCode, null), mockDelayExitMs);
+			} else {
+				setImmediate(() => cb(mockExitCode, null));
+			}
+		}
 		return mockProc;
 	}),
 	once: vi.fn((event: string, cb: (...args: any[]) => void) => {
-		if (event === "exit") setImmediate(() => cb(0, null));
+		if (event === "exit") {
+			if (mockDelayExitMs > 0) {
+				setTimeout(() => cb(mockExitCode, null), mockDelayExitMs);
+			} else {
+				setImmediate(() => cb(mockExitCode, null));
+			}
+		}
 		return mockProc;
 	}),
 };
+
+function setMockExitCode(code: number) { mockExitCode = code; }
+function setMockDelayExit(ms: number) { mockDelayExitMs = ms; }
 
 vi.mock("node:child_process", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("node:child_process")>();
@@ -109,10 +127,11 @@ function createMockContext() {
 	};
 }
 
-describe("bash tool — background empty output", () => {
+describe("bash tool — background", () => {
 	beforeEach(() => {
-		// Reset module state before each test
 		vi.clearAllMocks();
+		setMockExitCode(0);
+		setMockDelayExit(0);
 	});
 
 	it("returns non-empty text when background command completes with no output", async () => {
@@ -123,5 +142,27 @@ describe("bash tool — background empty output", () => {
 
 		const result = await tool!.execute("tc-1", { command: "true", timeout: 5 }, null, null, createMockContext());
 		expect(result.content[0].text).not.toBe("");
+	});
+
+	it("shows exit code in text for non-zero exit (background inline completion)", async () => {
+		setMockExitCode(42);
+		const mock = createMockPi();
+		extensionModule.default(mock as unknown as ExtensionAPI);
+		const tool = getTool(mock, "bash");
+		expect(tool).toBeDefined();
+
+		const result = await tool!.execute("tc-1", { command: "exit 42", timeout: 5 }, null, null, createMockContext());
+		expect(result.content[0].text).toContain("exit code: 42");
+	});
+
+	it("does not show exit code for zero exit (background inline completion)", async () => {
+		setMockExitCode(0);
+		const mock = createMockPi();
+		extensionModule.default(mock as unknown as ExtensionAPI);
+		const tool = getTool(mock, "bash");
+		expect(tool).toBeDefined();
+
+		const result = await tool!.execute("tc-1", { command: "true", timeout: 5 }, null, null, createMockContext());
+		expect(result.content[0].text).not.toContain("exit code");
 	});
 });

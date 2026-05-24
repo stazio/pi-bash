@@ -23,6 +23,7 @@ export function registerBashWaitTool(pi: ExtensionAPI) {
 
 			// Wait up to 15 seconds (skip if already done)
 			let exitedBeforeTimeout = false;
+			let timedOut = false;
 			if (task.exitCode === null) {
 				const deadline = Date.now() + MAX_WAIT_MS;
 
@@ -36,7 +37,10 @@ export function registerBashWaitTool(pi: ExtensionAPI) {
 					});
 					await Promise.race([
 						onExit,
-						new Promise(r => setTimeout(r, deadline - Date.now())),
+						new Promise(r => {
+							timedOut = true;
+							setTimeout(r, deadline - Date.now());
+						}),
 					]);
 				} else {
 					// Post-reload fallback: poll PID (no process to listen on)
@@ -52,10 +56,13 @@ export function registerBashWaitTool(pi: ExtensionAPI) {
 						}
 						await new Promise(r => setTimeout(r, checkInterval));
 					}
+					if (!exitedBeforeTimeout && Date.now() >= deadline) {
+						timedOut = true;
+					}
 				}
 			}
 
-			if (exitedBeforeTimeout && task.exitCode !== null) {
+			if (task.exitCode !== null && !timedOut) {
 				// Suppress deferred notification
 				task.notified = true;
 				if (task.notifyTimer) clearTimeout(task.notifyTimer);
@@ -73,7 +80,8 @@ export function registerBashWaitTool(pi: ExtensionAPI) {
 			}
 
 			// Final liveness check: process may have died but exit handler hasn't fired
-			if (!isProcessAlive(task.pid)) {
+			// Skip after timeout — process is considered still running.
+			if (!timedOut && !isProcessAlive(task.pid)) {
 				task.exitCode = task.exitCode ?? -1;
 				task.signal = task.signal ?? "gone";
 				task.notified = true;
