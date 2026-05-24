@@ -379,6 +379,53 @@ export default function (pi: ExtensionAPI) {
 		}
 	});
 
+	// ---- sandbox gate for read/write/edit tools ----
+	pi.on("tool_call", async (event, ctx) => {
+		if (!sandboxEnabled || !currentSandboxConfig) return;
+		if (!event.input) return;
+
+		const tool = event.toolName;
+		if (tool !== "read" && tool !== "write" && tool !== "edit") return;
+
+		// Extract path(s) from input
+		let paths: string[] = [];
+		if (tool === "read" || tool === "write") {
+			const p = (event.input as any).path as string;
+			if (p) paths.push(resolvePathForSandbox(p));
+		} else if (tool === "edit") {
+			const p = (event.input as any).path as string;
+			if (p) paths.push(resolvePathForSandbox(p));
+		}
+		if (paths.length === 0) return;
+
+		const eff = getEffectiveConfig(currentSandboxConfig);
+		const denyRead = (eff.filesystem.denyRead ?? []).map(p => resolvePathForSandbox(p));
+		const allowWrite = (eff.filesystem.allowWrite ?? []).map(p => resolvePathForSandbox(p));
+
+		for (const targetPath of paths) {
+			// Read: block if path is under a denyRead directory
+			if (tool === "read") {
+				for (const denied of denyRead) {
+					const sep = denied === "/" ? "/" : denied + "/";
+					if (targetPath.startsWith(sep) || targetPath === denied) {
+						return { block: true, reason: `Blocked by sandbox: ${targetPath} is in denied read path ${denied}. Use sandbox_ask to request permission.` };
+					}
+				}
+			}
+
+			// Write/edit: block if path is NOT under an allowed write directory
+			if (tool === "write" || tool === "edit") {
+				const allowed = allowWrite.some(aw => {
+					const sep = aw === "/" ? "/" : aw + "/";
+					return targetPath.startsWith(sep) || targetPath === aw;
+				});
+				if (!allowed) {
+					return { block: true, reason: `Blocked by sandbox: ${targetPath} is not in allowed write paths. Use sandbox_ask to request permission.` };
+				}
+			}
+		}
+	});
+
 	// ---- bash ----
 	pi.registerTool({
 		name: "bash",
