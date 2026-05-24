@@ -164,7 +164,7 @@ async function executeBackground(
 		tasks.delete(id);
 		lastLogPosition.delete(id);
 		if (task.notifyTimer) clearTimeout(task.notifyTimer);
-		const output = truncateOutput(fullOutput);
+		const output = truncateOutput(fullOutput) || "(no output)";
 		return {
 			content: [{ type: "text", text: output }],
 			details: { exitCode: task.exitCode },

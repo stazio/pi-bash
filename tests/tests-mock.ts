@@ -513,7 +513,7 @@ describe("session_start", () => {
 });
 
 describe("bash tool — empty output", () => {
-	it("returns non-empty text when command produces no output", async () => {
+	it("returns non-empty text when foreground command produces no output", async () => {
 		const mock = createMockPi();
 		mock.exec = vi.fn().mockResolvedValue({ code: 0, stdout: "", stderr: "" });
 		extensionFactory(mock);

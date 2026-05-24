@@ -123,4 +123,4 @@ export {
 } from "./sandbox-config";
 
 // Re-export constants (tests import these from index)
-export { MAX_LINES, MAX_BYTES } from "./state";
+export { MAX_LINES, MAX_BYTES, isProcessAlive } from "./state";
