@@ -274,6 +274,12 @@ export default function (pi: ExtensionAPI) {
 							"sandbox",
 							ctx.ui.theme.fg("accent", `🔒 Sandbox: ${netCount} domains, ${writeCount} write paths`),
 						);
+						pi.sendMessage({
+							content: [
+								{ type: "text", text: `All bash commands are sandboxed: ${netCount} allowed domains, ${writeCount} write paths. Network and filesystem access outside these restrictions will fail.` },
+							],
+							steering: true,
+						});
 					} catch (err) {
 						ctx.ui.notify(`Sandbox init failed: ${err instanceof Error ? err.message : err}`, "error");
 					}
