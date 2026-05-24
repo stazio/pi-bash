@@ -400,15 +400,23 @@ export default function (pi: ExtensionAPI) {
 
 		const eff = getEffectiveConfig(currentSandboxConfig);
 		const denyRead = (eff.filesystem.denyRead ?? []).map(p => resolvePathForSandbox(p));
+		const allowRead = (eff.filesystem.allowRead ?? []).map(p => resolvePathForSandbox(p));
 		const allowWrite = (eff.filesystem.allowWrite ?? []).map(p => resolvePathForSandbox(p));
 
 		for (const targetPath of paths) {
-			// Read: block if path is under a denyRead directory
+			// Read: block if path is under a denyRead directory (unless under an allowRead exception)
 			if (tool === "read") {
 				for (const denied of denyRead) {
 					const sep = denied === "/" ? "/" : denied + "/";
 					if (targetPath.startsWith(sep) || targetPath === denied) {
-						return { block: true, reason: `Blocked by sandbox: ${targetPath} is in denied read path ${denied}. Use sandbox_ask to request permission.` };
+						// Check if an allowRead exception covers this path
+						const excepted = allowRead.some(ar => {
+							const arSep = ar === "/" ? "/" : ar + "/";
+							return targetPath.startsWith(arSep) || targetPath === ar;
+						});
+						if (!excepted) {
+							return { block: true, reason: `Blocked by sandbox: ${targetPath} is in denied read path ${denied}. Use sandbox_ask to request permission.` };
+						}
 					}
 				}
 			}
