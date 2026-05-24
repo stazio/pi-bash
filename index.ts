@@ -563,21 +563,25 @@ export default function (pi: ExtensionAPI) {
 			// Wait up to 15 seconds (skip if already done)
 			if (task.exitCode === null) {
 				const deadline = Date.now() + MAX_WAIT_MS;
-				const checkInterval = 500;
 
-				while (Date.now() < deadline) {
-					if (signal?.aborted) break;
-
-					// Check if process is still alive
-					if (!isProcessAlive(task.pid)) {
-						// Process exited — give it a moment for the exit handler
-						await new Promise((r) => setTimeout(r, 200));
-						break;
+				if (task.process) {
+					// Event-driven: instant exit detection
+					const onExit = new Promise(r => task.process!.once("exit", r));
+					await Promise.race([
+						onExit,
+						new Promise(r => setTimeout(r, deadline - Date.now())),
+					]);
+				} else {
+					// Post-reload fallback: poll PID (no process to listen on)
+					const checkInterval = 500;
+					while (Date.now() < deadline && !signal?.aborted) {
+						if (!isProcessAlive(task.pid)) {
+							await new Promise(r => setTimeout(r, 200));
+							break;
+						}
+						if (task.exitCode !== null) break;
+						await new Promise(r => setTimeout(r, checkInterval));
 					}
-
-					if (task.exitCode !== null) break;
-
-					await new Promise((r) => setTimeout(r, checkInterval));
 				}
 			}
 
