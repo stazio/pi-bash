@@ -263,8 +263,7 @@ export default function (pi: ExtensionAPI) {
 		} else {
 			const config = loadSandboxConfig(ctx.cwd);
 			if (config && (process.platform === "linux" || process.platform === "darwin")) {
-				const deps = SandboxManager.checkDependencies();
-				if (deps.errors.length === 0) {
+				if (SandboxManager.checkDependencies()) {
 					try {
 						await SandboxManager.initialize(config);
 						sandboxEnabled = true;
@@ -278,7 +277,7 @@ export default function (pi: ExtensionAPI) {
 						ctx.ui.notify(`Sandbox init failed: ${err instanceof Error ? err.message : err}`, "error");
 					}
 				} else {
-					ctx.ui.notify(`Sandbox deps missing: ${deps.errors.join(", ")}`, "warning");
+					ctx.ui.notify("Sandbox dependencies missing (bwrap, rg, socat)", "warning");
 				}
 			} else if (!config) {
 				// No .pi/sandbox.json — sandbox off
