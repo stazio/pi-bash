@@ -1,5 +1,4 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { SandboxManager } from "@anthropic-ai/sandbox-runtime";
 import { rm } from "node:fs/promises";
 import { app, tasks, isProcessAlive } from "../state";
 
@@ -7,8 +6,9 @@ type SessionShutdownEvent = Parameters<Parameters<ExtensionAPI["on"]>[1]>[0];
 
 export function registerSessionShutdown(pi: ExtensionAPI) {
 	pi.on("session_shutdown", async (event: SessionShutdownEvent, _ctx) => {
-		if (app.sandboxEnabled) {
-			try { await SandboxManager.reset(); } catch {}
+		if (app.sandboxEnabled && app.sandboxBackend) {
+			try { await app.sandboxBackend.reset(); } catch {}
+			app.sandboxBackend = null;
 			app.sandboxEnabled = false;
 		}
 		if (event.reason === "quit") {

@@ -232,7 +232,7 @@ bash2_tasks()  # purges killed task from map
 bash2_logs(task_id: "task-N")
 ```
 
-**Expected:** "Task not found" (killed task was purged by `bash2_tasks`). Without calling `bash2_tasks` first, `bash2_logs` would return the killed task's output with `done (exit -1)` status.
+**Expected:** "Task not found" (killed task was purged by `bash2_tasks`). Without calling `bash2_tasks` first, `bash2_logs` would return the killed task's output with `done (exit -1, signal SIGKILL)` status matching `bash_tasks`.
 
 ## Concurrent Tasks
 

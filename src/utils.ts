@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
 	tasks,
@@ -102,10 +102,11 @@ export function createTaskFromSaved(t: {
 export function resolvePathForSandbox(p: string): string {
 	// Same logic as sandbox-runtime's normalizePathForSandbox
 	if (p === '~') return homedir();
-	if (p.startsWith('~/')) return homedir() + p.slice(1);
-	if (p === ".") return process.cwd();
-	if (p.startsWith('./') || p.startsWith('../')) return join(process.cwd(), p);
-	return p;
+	if (p.startsWith('~/')) return join(homedir(), p.slice(2));
+	if (p === '.') return process.cwd();
+	if (p.startsWith('/')) return resolve(p); // absolute: normalize .., ., //
+	if (p.startsWith('./') || p.startsWith('../')) return join(process.cwd(), p); // relative: normalize
+	return p; // bare relative paths (e.g. "src") passed through
 }
 
 /** Check if targetPath is under (or equal to) parent */

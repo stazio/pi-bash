@@ -53,6 +53,14 @@ describe("resolvePathForSandbox", () => {
 		expect(resolvePathForSandbox("/tmp/test")).toBe("/tmp/test");
 	});
 
+	it("normalizes .. in absolute paths", () => {
+		expect(resolvePathForSandbox("/home/staz/../root/secret")).toBe("/home/root/secret");
+	});
+
+	it("normalizes . in absolute paths", () => {
+		expect(resolvePathForSandbox("/home/./staz")).toBe("/home/staz");
+	});
+
 	it("returns bare paths as-is", () => {
 		expect(resolvePathForSandbox("src")).toBe("src");
 	});
@@ -268,6 +276,42 @@ describe("getEffectiveConfig", () => {
 		const effective = getEffectiveConfig(base);
 		expect(effective.filesystem.allowRead).toEqual([]);
 		expect(effective.filesystem.allowWrite).toEqual(["/tmp"]);
+	});
+
+	it("strips denyRead entries that block allowWrite paths", () => {
+		const base = {
+			network: { allowedDomains: [], deniedDomains: [] },
+			filesystem: {
+				denyRead: ["/home", "/root"],
+				allowRead: [],
+				allowWrite: ["/home/staz/.pi/agent", "/tmp"],
+				denyWrite: [],
+			},
+		};
+
+		const effective = getEffectiveConfig(base);
+		// /home blocks /home/staz/.pi/agent — must be stripped
+		expect(effective.filesystem.denyRead).not.toContain("/home");
+		// /root doesn't block any allowWrite — kept
+		expect(effective.filesystem.denyRead).toContain("/root");
+	});
+
+	it("strips denyRead entries that block allowRead paths", () => {
+		const base = {
+			network: { allowedDomains: [], deniedDomains: [] },
+			filesystem: {
+				denyRead: ["/home", "/root"],
+				allowRead: ["/home/staz"],
+				allowWrite: ["/tmp"],
+				denyWrite: [],
+			},
+		};
+
+		const effective = getEffectiveConfig(base);
+		// /home blocks /home/staz in allowRead — must be stripped
+		expect(effective.filesystem.denyRead).not.toContain("/home");
+		// /root doesn't block anything — kept
+		expect(effective.filesystem.denyRead).toContain("/root");
 	});
 });
 

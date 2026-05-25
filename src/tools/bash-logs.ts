@@ -30,11 +30,12 @@ export function registerBashLogsTool(pi: ExtensionAPI) {
 				output = "(no new output)";
 			}
 
+			const signalSuffix = task.signal ? ", signal " + task.signal : "";
 			const status = task.exitCode !== null
-				? `done (exit ${task.exitCode})`
+				? `done (exit ${task.exitCode}${signalSuffix})`
 				: isProcessAlive(task.pid)
 					? "running"
-					: "done (process gone)";
+					: `done (exit -1${task.signal ? signalSuffix : ", signal gone"})`;
 
 			return {
 				content: [

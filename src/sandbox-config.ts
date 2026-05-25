@@ -2,9 +2,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import type { SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
-import { SandboxManager } from "@anthropic-ai/sandbox-runtime";
 import { app, sessionPermissions } from "./state";
-import { resolvePathForSandbox } from "./utils";
+import { resolvePathForSandbox, isPathUnder } from "./utils";
 
 const DEFAULT_SANDBOX_CONFIG: SandboxRuntimeConfig = {
 	network: {
@@ -48,12 +47,25 @@ export function loadSandboxConfig(cwd: string): SandboxRuntimeConfig | null {
 
 export function getEffectiveConfig(base: SandboxRuntimeConfig): SandboxRuntimeConfig {
 	// Merge session-level permissions into the base config
+	const allowWrite = [...(base.filesystem.allowWrite ?? []), ...sessionPermissions.allowWrite]
+		.map(resolvePathForSandbox);
+	const allowRead = [...(base.filesystem.allowRead ?? []), ...sessionPermissions.allowRead]
+		.map(resolvePathForSandbox);
+
+	// Strip denyRead entries that would block allowWrite paths at the bwrap level.
+	// bwrap mounts denyRead paths as read-only first; a parent denyRead makes
+	// any child allowWrite impossible (EROFS). Write permission implies read.
+	const denyRead = (base.filesystem.denyRead ?? [])
+		.map(resolvePathForSandbox)
+		.filter((denied) => !allowWrite.some((w) => isPathUnder(w, denied)) && !allowRead.some((r) => isPathUnder(r, denied)));
+
 	return {
 		...base,
 		filesystem: {
 			...base.filesystem,
-			allowRead: [...(base.filesystem.allowRead ?? []), ...sessionPermissions.allowRead],
-			allowWrite: [...(base.filesystem.allowWrite ?? []), ...sessionPermissions.allowWrite],
+			allowRead,
+			allowWrite,
+			denyRead,
 		},
 	};
 }
@@ -79,9 +91,9 @@ type ReinitCtx = Parameters<Parameters<import("@earendil-works/pi-coding-agent")
 
 export async function reinitializeSandbox(ctx: ReinitCtx): Promise<boolean> {
 	const config = app.currentSandboxConfig;
-	if (!config) return false;
+	if (!config || !app.sandboxBackend) return false;
 	try {
-		SandboxManager.updateConfig(getEffectiveConfig(config));
+		app.sandboxBackend.updateConfig(getEffectiveConfig(config));
 		const netCount = config.network.allowedDomains.length;
 		const writeCount = getEffectiveConfig(config).filesystem.allowWrite.length;
 		ctx.ui.setStatus(

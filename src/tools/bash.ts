@@ -5,7 +5,6 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createWriteStream } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SandboxManager } from "@anthropic-ai/sandbox-runtime";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
 	app,
@@ -39,8 +38,8 @@ export function registerBashTool(pi: ExtensionAPI) {
 			}
 
 			// Foreground execution
-			const wrappedCommand = app.sandboxEnabled
-				? await SandboxManager.wrapWithSandbox(command)
+			const wrappedCommand = app.sandboxEnabled && app.sandboxBackend
+				? await app.sandboxBackend.wrapCommand(command)
 				: command;
 			const result = await pi.exec("bash", ["-c", wrappedCommand], {
 				cwd: ctx.cwd,
@@ -55,9 +54,6 @@ export function registerBashTool(pi: ExtensionAPI) {
 			let text = output || "(no output)";
 			if (result.code !== 0) {
 				text = `${output}\n\nexit code: ${result.code}`;
-				if (app.sandboxEnabled && (output.includes("Read-only file system") || output.includes("Permission denied") || output.includes("No such file or directory"))) {
-					text += "\n\n<sandbox_blocked>Use sandbox_ask to request permission for this path.</sandbox_blocked>";
-				}
 			}
 
 			return {
@@ -93,8 +89,8 @@ async function executeBackground(
 	const stream = createWriteStream(outputFile);
 
 	// Wrap command with sandbox
-	const wrappedCommand = app.sandboxEnabled
-		? await SandboxManager.wrapWithSandbox(command)
+	const wrappedCommand = app.sandboxEnabled && app.sandboxBackend
+		? await app.sandboxBackend.wrapCommand(command)
 		: command;
 
 	const proc = spawn("bash", ["-c", wrappedCommand], {

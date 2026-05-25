@@ -6,7 +6,6 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { app, sessionPermissions } from "../state";
 import { resolvePathForSandbox } from "../utils";
 import { getEffectiveConfig, getConfigPath, updateSandboxConfig, loadSandboxConfig, reinitializeSandbox } from "../sandbox-config";
-import { SandboxManager } from "@anthropic-ai/sandbox-runtime";
 
 export function registerSandboxAskTool(pi: ExtensionAPI) {
 	pi.registerTool({
@@ -59,9 +58,9 @@ export function registerSandboxAskTool(pi: ExtensionAPI) {
 				updateSandboxConfig(persistPath, operation, targetPath);
 				// Reload config from disk
 				const updatedConfig = loadSandboxConfig(ctx.cwd);
-				if (updatedConfig) {
+				if (updatedConfig && app.sandboxBackend) {
 					app.currentSandboxConfig = updatedConfig;
-					SandboxManager.updateConfig(getEffectiveConfig(app.currentSandboxConfig));
+					app.sandboxBackend.updateConfig(getEffectiveConfig(app.currentSandboxConfig));
 				}
 			}
 

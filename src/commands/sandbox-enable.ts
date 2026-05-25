@@ -1,7 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { SandboxManager } from "@anthropic-ai/sandbox-runtime";
 import { app } from "../state";
 import { loadSandboxConfig, getEffectiveConfig } from "../sandbox-config";
+import { SandboxRuntimeBackend } from "../sandbox-backend";
 
 type CmdCtx = Parameters<Parameters<ExtensionAPI["registerCommand"]>[1]["handler"]>[1];
 
@@ -18,9 +18,11 @@ export function registerSandboxEnableCommand(pi: ExtensionAPI) {
 				ctx.ui.notify("No sandbox config found (create .pi/sandbox.json or ~/.pi/agent/sandbox.json)", "warning");
 				return;
 			}
+			const backend = new SandboxRuntimeBackend();
 			try {
 				app.currentSandboxConfig = config;
-				SandboxManager.updateConfig(getEffectiveConfig(app.currentSandboxConfig));
+				app.sandboxBackend = backend;
+				await backend.initialize(getEffectiveConfig(config));
 				app.sandboxEnabled = true;
 				const netCount = app.currentSandboxConfig.network.allowedDomains.length;
 				const writeCount = getEffectiveConfig(app.currentSandboxConfig).filesystem.allowWrite.length;

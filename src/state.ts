@@ -1,6 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import type { SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
+import type { SandboxBackend } from "./sandbox-backend";
 
 export const MAX_LINES = 2000;
 export const MAX_BYTES = 50 * 1024; // 50KB
@@ -25,6 +26,7 @@ export interface BackgroundTask {
 // so we use a mutable container instead.
 export const app = {
 	sandboxEnabled: false as boolean,
+	sandboxBackend: null as SandboxBackend | null,
 	currentSandboxConfig: null as SandboxRuntimeConfig | null,
 	taskIdCounter: 0,
 };
@@ -41,6 +43,8 @@ export const sessionPermissions = {
 // Convenience accessors (read-only aliases for `app` scalar fields)
 export function setSandboxEnabled(v: boolean) { app.sandboxEnabled = v; }
 export function getSandboxEnabled() { return app.sandboxEnabled; }
+export function setSandboxBackend(v: SandboxBackend | null) { app.sandboxBackend = v; }
+export function getSandboxBackend() { return app.sandboxBackend; }
 export function setCurrentSandboxConfig(v: SandboxRuntimeConfig | null) { app.currentSandboxConfig = v; }
 export function getCurrentSandboxConfig() { return app.currentSandboxConfig; }
 export function getTaskIdCounter() { return app.taskIdCounter; }

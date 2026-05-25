@@ -1,5 +1,4 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { SandboxManager } from "@anthropic-ai/sandbox-runtime";
 import {
 	app,
 	tasks,
@@ -9,6 +8,7 @@ import {
 } from "../state";
 import { createTaskFromSaved } from "../utils";
 import { loadSandboxConfig, getEffectiveConfig } from "../sandbox-config";
+import { SandboxRuntimeBackend } from "../sandbox-backend";
 
 type SessionStartCtx = Parameters<Parameters<ExtensionAPI["on"]>[1]>[0];
 
@@ -79,15 +79,20 @@ export function registerSessionStart(pi: ExtensionAPI) {
 			ctx.ui.notify("Sandbox disabled via --no-sandbox", "warning");
 		} else {
 			const config = loadSandboxConfig(ctx.cwd);
-			if (config && (process.platform === "linux" || process.platform === "darwin")) {
-				const deps = SandboxManager.checkDependencies();
+			if (!config) {
+				// No .pi/sandbox.json — sandbox off
+			} else {
+				const backend = new SandboxRuntimeBackend();
+
+				const deps = backend.checkDependencies();
 				if (deps.errors.length === 0) {
 					try {
 						app.currentSandboxConfig = config;
-						await SandboxManager.initialize(getEffectiveConfig(config));
+						app.sandboxBackend = backend;
+						await backend.initialize(getEffectiveConfig(config));
 						app.sandboxEnabled = true;
 						const netCount = config.network.allowedDomains.length;
-						const writeCount = config.filesystem.allowWrite.length;
+						const writeCount = getEffectiveConfig(config).filesystem.allowWrite.length;
 						ctx.ui.setStatus(
 							"sandbox",
 							ctx.ui.theme.fg("accent", `🔒 Sandbox: ${netCount} domains, ${writeCount} write paths`),
@@ -102,12 +107,8 @@ export function registerSessionStart(pi: ExtensionAPI) {
 						ctx.ui.notify(`Sandbox init failed: ${err instanceof Error ? err.message : err}`, "error");
 					}
 				} else {
-					ctx.ui.notify("Sandbox dependencies missing (bwrap, rg, socat)", "warning");
+					ctx.ui.notify(`Sandbox dependencies missing: ${deps.errors.join(", ")}`, "warning");
 				}
-			} else if (!config) {
-				// No .pi/sandbox.json — sandbox off
-			} else {
-				ctx.ui.notify("Sandbox not supported on this platform", "warning");
 			}
 		}
 	});

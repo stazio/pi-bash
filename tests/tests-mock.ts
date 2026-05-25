@@ -114,16 +114,24 @@ function getEventHandler(mock: MockPi, event: string): MockEventHandler | undefi
 
 // ---- Import the extension ----
 
-// We need to import the extension and call it with our mock
-// But the extension also imports SandboxManager which has side effects.
-// Mock it first.
-vi.mock("@anthropic-ai/sandbox-runtime", () => ({
-	SandboxManager: {
-		initialize: vi.fn().mockResolvedValue(undefined),
-		updateConfig: vi.fn(),
-		reset: vi.fn().mockResolvedValue(undefined),
-		wrapWithSandbox: vi.fn(async (cmd: string) => cmd),
-		checkDependencies: vi.fn().mockReturnValue({ errors: [], warnings: [] }),
+// We need to import the extension and call it with our mock.
+// Mock sandbox-backend so SandboxRuntimeBackend delegates to mocked methods.
+vi.mock("../src/sandbox-backend", () => ({
+	SandboxRuntimeBackend: class {
+		kind = "runtime";
+		checkDependencies = vi.fn().mockReturnValue({ errors: [], warnings: [] });
+		initialize = vi.fn().mockResolvedValue(undefined);
+		wrapCommand = vi.fn(async (cmd: string) => cmd);
+		updateConfig = vi.fn();
+		reset = vi.fn().mockResolvedValue(undefined);
+	},
+	DockerSandboxBackend: class {
+		kind = "docker";
+		checkDependencies = vi.fn().mockReturnValue({ errors: [], warnings: [] });
+		initialize = vi.fn().mockResolvedValue(undefined);
+		wrapCommand = vi.fn(async (cmd: string) => cmd);
+		updateConfig = vi.fn();
+		reset = vi.fn().mockResolvedValue(undefined);
 	},
 }));
 
@@ -526,7 +534,7 @@ describe("bash tool — empty output", () => {
 });
 
 describe("bash_logs — status", () => {
-	it("shows 'done (process gone)' when exitCode is null but PID is dead", async () => {
+	it("shows 'done (exit -1, signal gone)' when exitCode is null but PID is dead", async () => {
 		const mock = createMockPi();
 		extensionFactory(mock);
 		const tool = getTool(mock, "bash_logs");
@@ -552,7 +560,7 @@ describe("bash_logs — status", () => {
 		lastLogPosition.set("task-999", 0);
 
 		const result = await tool!.execute("tc-1", { task_id: "task-999" }, null);
-		expect(result.content[0].text).toContain("done (process gone)");
+		expect(result.content[0].text).toContain("done (exit -1, signal gone)");
 		expect(result.content[0].text).not.toContain("running");
 
 		tasks.delete("task-999");
