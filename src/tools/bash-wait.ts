@@ -21,6 +21,12 @@ export function registerBashWaitTool(pi: ExtensionAPI) {
 			if (result.error) return result.error;
 			const task = result.task;
 
+			// Mark as waited-on immediately to suppress the deferred "Background task finished" notification.
+			// The notification handler's once("exit") fires synchronously on process exit (before our
+			// await resolves as a microtask), so we must set this flag before any exit can occur.
+			task.notified = true;
+			if (task.notifyTimer) clearTimeout(task.notifyTimer);
+
 			// Wait up to 15 seconds (skip if already done)
 			let exitedBeforeTimeout = false;
 			let timedOut = false;
@@ -84,8 +90,6 @@ export function registerBashWaitTool(pi: ExtensionAPI) {
 			if (!timedOut && !isProcessAlive(task.pid)) {
 				task.exitCode = task.exitCode ?? -1;
 				task.signal = task.signal ?? "gone";
-				task.notified = true;
-				if (task.notifyTimer) clearTimeout(task.notifyTimer);
 
 				const fullOutput = await readFile(task.outputFile, "utf-8");
 				const output = truncateOutput(fullOutput);
