@@ -110,7 +110,8 @@ function main(): void {
 
 		socket.setEncoding("utf8");
 		socket.on("data", (chunk: string) => {
-			if (registeredName) return; // only read first line
+			log(`data received: ${JSON.stringify(chunk)}`);
+			if (registeredName) return;
 			const name = chunk.replace(/\s+/g, "").trim();
 			if (name) {
 				registeredName = name;
