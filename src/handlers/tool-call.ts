@@ -106,25 +106,25 @@ export function registerToolCallInterceptor(pi: ExtensionAPI) {
 
 	// After tool execution: sync modified files back to container
 	pi.on("tool_result", async (event: any, ctx: any) => {
-		if (!app.dockerFileProxy || event.isError) return;
-
 		const tool = event.toolName;
 		if (tool !== "write" && tool !== "edit") return;
+
+		// Clean up temp file even on error to prevent orphaned files
+		const tempPath = ctx?._proxyTempPath;
+		if (tempPath) {
+			try { require("node:fs").unlinkSync(tempPath); } catch {}
+		}
+
+		if (!app.dockerFileProxy || event.isError) return;
 
 		const originalPath = ctx?._proxyOriginalPath;
 		if (!originalPath) return;
 
 		// For writes, source is the temp file. For edits, source is tracked by proxy.
-		const tempPath = ctx?._proxyTempPath;
-		const ok = app.dockerFileProxy.syncBack(originalPath, tempPath || null);
+		const ok = app.dockerFileProxy.syncBack(originalPath, null);
 		if (!ok) {
 			// Track failure — logged on next tool_call for human review
 			app.dockerSyncFailures.add(originalPath);
-		}
-
-		// Clean up temp file
-		if (tempPath) {
-			try { require("node:fs").unlinkSync(tempPath); } catch {}
 		}
 	});
 }

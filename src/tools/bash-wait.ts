@@ -69,9 +69,6 @@ export function registerBashWaitTool(pi: ExtensionAPI) {
 			}
 
 			if (task.exitCode !== null && !timedOut) {
-				// Suppress deferred notification
-				task.notified = true;
-				if (task.notifyTimer) clearTimeout(task.notifyTimer);
 				const fullOutput = await readFile(task.outputFile, "utf-8");
 				const output = truncateOutput(fullOutput);
 				return {

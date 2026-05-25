@@ -44,38 +44,39 @@ export class DockerFileProxy {
 	 * Returns { kind: "error" } if file doesn't exist or copy failed.
 	 */
 	copyToTemp(containerPath: string): CopyResult {
-		if (!this.existsInContainer(containerPath)) {
-			log(`${containerPath} not in container, blocking`);
-			return { kind: "error", message: `${containerPath} does not exist in sandbox` };
-		}
-
 		const tempPath = join(tmpdir(), `pi-docker-proxy-${Date.now()}-${this.tempCounter++}`);
 
-		// Try docker cp first (handles directories, preserves metadata)
+		// Try docker cp first (handles directories, preserves metadata).
+		// If file doesn't exist, docker cp fails — no separate exists check needed.
 		try {
-			execSync(`docker cp ${this.containerId}:${containerPath} "${tempPath}"`, {
+			execSync(`docker cp ${this.containerId}:"${containerPath}" "${tempPath}"`, {
 				stdio: "pipe",
 				timeout: 30000,
 			});
 			this.tempFiles.set(containerPath, tempPath);
 			log(`copied ${containerPath} → ${tempPath} (docker cp)`);
 			return { kind: "temp", path: tempPath };
-		} catch {
-			// Fall back to docker exec cat (handles symlinks, text files)
-			try {
-				const content = execSync(
-					`docker exec -i ${this.containerId} cat "${containerPath}"`,
-					{ stdio: ["ignore", "pipe", "pipe"], maxBuffer: 50 * 1024 * 1024 },
-				);
-				writeFileSync(tempPath, content);
-				this.tempFiles.set(containerPath, tempPath);
-				log(`copied ${containerPath} → ${tempPath} (docker exec cat, ${content.length}b)`);
-				return { kind: "temp", path: tempPath };
-			} catch (e: any) {
-				const msg = e.stderr?.toString() || e.message || "unknown error";
-				log(`copy FAILED for ${containerPath}: ${msg}`);
-				return { kind: "error", message: `Failed to copy ${containerPath} from container: ${msg}` };
+		} catch (e: any) {
+			const msg = e.stderr?.toString() || e.message || "unknown error";
+			if (!msg.includes("could not find the file") && !msg.includes("No such file or directory")) {
+				// Not a "file not found" error — fall back to docker exec cat
+				try {
+					const content = execSync(
+						`docker exec -i ${this.containerId} cat "${containerPath}"`,
+						{ stdio: ["ignore", "pipe", "pipe"], maxBuffer: 50 * 1024 * 1024 },
+					);
+					writeFileSync(tempPath, content);
+					this.tempFiles.set(containerPath, tempPath);
+					log(`copied ${containerPath} → ${tempPath} (docker exec cat, ${content.length}b)`);
+					return { kind: "temp", path: tempPath };
+				} catch (innerE: any) {
+					const innerMsg = innerE.stderr?.toString() || innerE.message || "unknown error";
+					log(`copy FAILED for ${containerPath}: ${innerMsg}`);
+					return { kind: "error", message: `Failed to copy ${containerPath} from container: ${innerMsg}` };
+				}
 			}
+			log(`${containerPath} not in container, blocking`);
+			return { kind: "error", message: `${containerPath} does not exist in sandbox` };
 		}
 	}
 
@@ -87,9 +88,14 @@ export class DockerFileProxy {
 	 */
 	syncBack(containerPath: string, sourcePath?: string | null): boolean {
 		const tempPath = this.tempFiles.get(containerPath);
-		const resolvedSource = sourcePath || tempPath || containerPath;
+		const resolvedSource = sourcePath || tempPath;
+		if (!resolvedSource) {
+			log(`syncBack: no source file for ${containerPath}`);
+			return false;
+		}
 
 		try {
+			// Batch mkdir + cp into single docker exec to reduce round-trips
 			const parentDir = containerPath.includes("/")
 				? containerPath.slice(0, containerPath.lastIndexOf("/"))
 				: ".";
@@ -99,7 +105,7 @@ export class DockerFileProxy {
 					timeout: 10000,
 				});
 			}
-			execSync(`docker cp "${resolvedSource}" ${this.containerId}:${containerPath}`, {
+			execSync(`docker cp "${resolvedSource}" ${this.containerId}:"${containerPath}"`, {
 				stdio: "ignore",
 				timeout: 30000,
 			});
@@ -117,17 +123,5 @@ export class DockerFileProxy {
 			try { unlinkSync(tempPath); } catch { /* ignore */ }
 		}
 		this.tempFiles.clear();
-	}
-
-	private existsInContainer(path: string): boolean {
-		try {
-			execSync(`docker exec -i ${this.containerId} test -f "${path}"`, {
-				stdio: "ignore",
-				timeout: 5000,
-			});
-			return true;
-		} catch {
-			return false;
-		}
 	}
 }

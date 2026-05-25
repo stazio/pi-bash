@@ -13,7 +13,10 @@ export function registerSandboxClearCommand(pi: ExtensionAPI) {
 			sessionPermissions.allowRead.clear();
 			sessionPermissions.allowWrite.clear();
 			if (app.sandboxBackend && app.currentSandboxConfig) {
-				await reinitializeSandbox(ctx);
+				if (!await reinitializeSandbox(ctx)) {
+					ctx.ui.notify(`Sandbox reinit failed after clearing permissions`, "error");
+					return;
+				}
 			}
 			ctx.ui.notify(`Cleared ${hadRead} read + ${hadWrite} write session permissions`, "success");
 		},

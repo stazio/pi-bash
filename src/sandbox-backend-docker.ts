@@ -118,7 +118,7 @@ export class DockerSandboxBackend implements SandboxBackend {
 	private async _cleanupStaleContainers(): Promise<void> {
 		try {
 			const output = execSync(
-				"docker ps -a --filter 'name=pi-sandbox-' --format '{{.Names}} {{.Labels}}'",
+				"docker ps -a --filter 'name=pi-sandbox-' --format '{{.Names}} {{.Status}}'",
 				{ stdio: "pipe", encoding: "utf-8", timeout: 10000 },
 			).trim();
 			if (!output) return;
@@ -128,12 +128,24 @@ export class DockerSandboxBackend implements SandboxBackend {
 				if (!match) continue;
 				const pid = parseInt(match[1], 10);
 				const name = line.split(" ")[0];
+				const status = line.slice(name.length + 1).trim();
+
+				// Skip our own active container and orphans we're tracking
+				if (name === this._activeContainerId || this.orphanedContainerIds.has(name)) {
+					continue;
+				}
+
 				// Check if the PID still exists on the host
 				try {
 					process.kill(pid, 0); // sends no signal, just checks existence
 				} catch {
-					// PID is dead — remove the container
-					log(`docker> removing stale container ${name} (PID ${pid} dead)`);
+					// PID is dead — stop (if running) and remove the container
+					log(`docker> removing stale container ${name} (PID ${pid} dead, status: ${status})`);
+					if (status.includes("Up")) {
+						try {
+							run(`docker stop -t 5 ${name}`, { stdio: "pipe", timeout: 15000 });
+						} catch {}
+					}
 					try {
 						run(`docker rm -f ${name}`, { stdio: "pipe", timeout: 10000 });
 					} catch {
@@ -180,11 +192,17 @@ export class DockerSandboxBackend implements SandboxBackend {
 		this._startContainer(tempName, image, mountArgs);
 		await this.waitForHealthy(tempName, 10000);
 
-		// Atomic rename swap
+		// Atomic rename swap with rollback on failure
 		const oldTaskCount = this.containerTaskCounts.get(oldName) ?? 0;
-
-		run(`docker rename ${oldName} ${orphanName}`, { stdio: "pipe", timeout: 5000 });
-		run(`docker rename ${tempName} ${this.containerName}`, { stdio: "pipe", timeout: 5000 });
+		try {
+			run(`docker rename ${oldName} ${orphanName}`, { stdio: "pipe", timeout: 5000 });
+			run(`docker rename ${tempName} ${this.containerName}`, { stdio: "pipe", timeout: 5000 });
+		} catch (e) {
+			// Rollback: remove temp container, keep old one active
+			log(`docker> recreate failed, rolling back (removing ${tempName})`);
+			try { run(`docker rm -f ${tempName}`, { stdio: "pipe", timeout: 5000 }); } catch {}
+			throw e;
+		}
 
 		// Update tracking
 		this.orphanedContainerIds.add(orphanName);
@@ -206,6 +224,7 @@ export class DockerSandboxBackend implements SandboxBackend {
 		const proc = spawn("docker", args, {
 			cwd,
 			stdio: ["ignore", "pipe", "pipe"],
+			detached: true,
 		});
 
 		// Track task count internally
