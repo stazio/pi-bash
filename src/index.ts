@@ -44,9 +44,9 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.registerFlag("sandbox-backend", {
-		description: "Sandbox backend to use: runtime (bwrap/seatbelt) or docker",
+		description: "Sandbox backend to use: docker or runtime (bwrap/seatbelt)",
 		type: "string",
-		default: "runtime",
+		default: "docker",
 	});
 
 	// Event handlers

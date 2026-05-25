@@ -416,6 +416,7 @@ describe("tool_call interceptor", () => {
 		const mock = createMockPi();
 		const ctx = createMockContext();
 		extensionFactory(mock);
+		mock.flags.set("sandbox-backend", "runtime"); // use runtime backend for path policy tests
 
 		const tmpDir = "/tmp/pi-test-interceptor-" + Date.now();
 		try {
@@ -475,6 +476,7 @@ describe("tool_call interceptor", () => {
 		const mock = createMockPi();
 		const ctx = createMockContext();
 		extensionFactory(mock);
+		mock.flags.set("sandbox-backend", "runtime"); // use runtime backend for path policy tests
 
 		const tmpDir = "/tmp/pi-test-interceptor-" + Date.now();
 		try {
