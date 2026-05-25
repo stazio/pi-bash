@@ -36,8 +36,12 @@ function cleanupStaleContainers(): void {
 
 		for (const name of output.split("\n")) {
 			const trimmed = name.trim();
-			if (!trimmed || activeContainers.has(trimmed)) continue;
-			log(`removing stale container ${trimmed}`);
+			if (!trimmed) continue;
+			if (activeContainers.has(trimmed)) {
+				log(`keeping active container ${trimmed}`);
+				continue;
+			}
+			log(`removing stale container ${trimmed} (active: ${JSON.stringify([...activeContainers])})`);
 			try {
 				execSync(`docker rm -f ${trimmed}`, { stdio: "pipe", timeout: 10000 });
 			} catch {}
@@ -107,8 +111,8 @@ function main(): void {
 		socket.setEncoding("utf8");
 		socket.on("data", (chunk: string) => {
 			if (registeredName) return; // only read first line
-			const name = chunk.trim();
-			if (name && !name.includes("\n")) {
+			const name = chunk.replace(/\s+/g, "").trim();
+			if (name) {
 				registeredName = name;
 				activeContainers.add(name);
 				log(`registered container ${name} (${activeContainers.size} active)`);
