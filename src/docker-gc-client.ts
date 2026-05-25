@@ -59,13 +59,22 @@ export function ensureGarbageCollector(containerName: string): void {
     gc.on("exit", (code, sig) => log(`spawn exited: code=${code} sig=${sig}`));
     gc.unref();
 
-    log(`waiting 500ms for daemon to bind socket`);
-    setTimeout(() => {
-        log(`500ms elapsed, trying to connect`);
-        if (!tryConnect(containerName)) {
-            log(`daemon failed to start, container ${containerName} unregistered`);
+    // npx tsx is slow to start (~3s). Retry connecting for up to 10s.
+    let attempts = 0;
+    const maxAttempts = 20;
+    const retryInterval = 500;
+    const retryTimer = setInterval(() => {
+        attempts++;
+        log(`connect attempt ${attempts}/${maxAttempts}`);
+        if (tryConnect(containerName)) {
+            clearInterval(retryTimer);
+            return;
         }
-    }, 500);
+        if (attempts >= maxAttempts) {
+            clearInterval(retryTimer);
+            log(`daemon failed to start after ${maxAttempts} attempts, container ${containerName} unregistered`);
+        }
+    }, retryInterval);
 }
 
 function tryConnect(containerName: string): boolean {
