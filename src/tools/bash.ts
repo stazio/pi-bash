@@ -11,7 +11,6 @@ import {
 	tasks,
 	lastLogPosition,
 	nextId,
-	isProcessAlive,
 	type BackgroundTask,
 } from "../state";
 import { truncateOutput, persistTasks } from "../utils";
@@ -33,40 +32,17 @@ export function registerBashTool(pi: ExtensionAPI) {
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
 			const { command, timeout } = params;
 
-			if (timeout !== undefined) {
-				return executeBackground(pi, command, timeout, signal, onUpdate, ctx);
+			// Fail closed: if sandbox was requested but init failed, block all commands
+			if (app.sandboxFailed) {
+				return {
+					content: [{ type: "text", text: "Error: sandbox initialization failed. Bash commands are blocked. Fix the sandbox configuration and reload." }],
+					details: { exitCode: -1 },
+				};
 			}
 
-			// Foreground execution
-			const proc = app.sandboxEnabled && app.sandboxBackend
-				? app.sandboxBackend.runCommand(command, ctx.cwd)
-				: spawn("bash", ["-c", command], { cwd: ctx.cwd, stdio: ["ignore", "pipe", "pipe"] });
-
-			const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
-				let stdout = "";
-				let stderr = "";
-				proc.stdout?.on("data", (c: Buffer) => { stdout += c.toString(); });
-				proc.stderr?.on("data", (c: Buffer) => { stderr += c.toString(); });
-				proc.on("exit", (code) => resolve({ code, stdout, stderr }));
-				signal?.addEventListener("abort", () => {
-					try { process.kill(proc.pid, "SIGTERM"); } catch {}
-				}, { once: true });
-			});
-
-			const stdout = result.stdout ?? "";
-			const stderr = result.stderr ?? "";
-			const fullOutput = stdout + stderr;
-			const output = truncateOutput(fullOutput);
-
-			let text = output || "(no output)";
-			if (result.code !== 0) {
-				text = `${output}\n\nexit code: ${result.code}`;
-			}
-
-			return {
-				content: [{ type: "text", text }],
-				details: { exitCode: result.code },
-			};
+			// timeout=undefined means wait up to 15s (all tasks go through background path)
+			const effectiveTimeout = timeout ?? 15;
+			return executeBackground(pi, command, effectiveTimeout, signal, onUpdate, ctx);
 		},
 
 		renderCall(args, theme) {
@@ -89,16 +65,15 @@ async function executeBackground(
 	ctx: { cwd: string },
 ) {
 	const clampedTimeout = Math.max(1, Math.min(15, timeout));
-	// Spawn background task
 	const id = nextId();
 	const tmpDir = await mkdtemp(join(tmpdir(), "pi-bash-"));
 	const outputFile = join(tmpDir, "output.log");
 	const stream = createWriteStream(outputFile);
 
-	// Run command through sandbox backend
+	// Spawn through sandbox backend or raw
 	const proc = app.sandboxEnabled && app.sandboxBackend
 		? app.sandboxBackend.runCommand(command, ctx.cwd)
-		: spawn("bash", ["-c", command], { cwd: ctx.cwd, stdio: ["ignore", "pipe", "pipe"] });
+		: spawn("bash", ["-c", command], { cwd: ctx.cwd, stdio: ["ignore", "pipe", "pipe"], detached: true });
 
 	const task: BackgroundTask = {
 		id,
@@ -122,30 +97,32 @@ async function executeBackground(
 	let uiTimer: ReturnType<typeof setTimeout> | null = null;
 	const updateUI = () => {
 		if (uiTimer) return; // throttle: one update per 500ms
-		uiTimer = setTimeout(() => {
-			uiTimer = null;
-		}, 500);
+		uiTimer = setTimeout(() => { uiTimer = null; }, 500);
 		onUpdate?.({ content: [{ type: "text", text: bufferedOutput }] });
 	};
 	proc.stdout?.on("data", (chunk: Buffer) => { bufferedOutput += chunk.toString(); updateUI(); });
 	proc.stderr?.on("data", (chunk: Buffer) => { bufferedOutput += chunk.toString(); updateUI(); });
 
+	// Exit handler: only sets state, never deletes from map.
+	// Cleanup happens in inline completion or bash_tasks.
 	proc.on("exit", (code, sig) => {
-		// Don't overwrite state if bash_kill already marked it
 		if (task.exitCode === null) {
 			task.exitCode = code;
 			task.signal = sig ?? null;
 		}
 		task.process = null;
 		stream.end();
-		// Don't delete from map here — inline completion or bash_tasks handles cleanup.
-		// Keeping the task allows bash_logs/bash_wait to read final output.
 		persistTasks(pi);
 	});
 
 	tasks.set(id, task);
 	lastLogPosition.set(id, 0);
 	persistTasks(pi);
+
+	// Abort signal support
+	signal?.addEventListener("abort", () => {
+		try { process.kill(proc.pid!, "SIGTERM"); } catch {}
+	}, { once: true });
 
 	// Wait up to timeout seconds, but return early if task completes
 	const onExit = new Promise<void>((resolve) => {
@@ -156,11 +133,10 @@ async function executeBackground(
 		new Promise((r) => setTimeout(r, clampedTimeout * 1000)),
 	]);
 
-	// If already done, return like a foreground command (no notification)
+	// If already done, return like a foreground command (inline completion)
 	if (task.exitCode !== null) {
 		const fullOutput = await readFile(outputFile, "utf-8");
 		try { await rm(tmpDir, { recursive: true, force: true }); } catch {}
-		// Clean up task from map (inline completion, not a background task)
 		tasks.delete(id);
 		lastLogPosition.delete(id);
 		if (task.notifyTimer) clearTimeout(task.notifyTimer);
@@ -181,9 +157,9 @@ async function executeBackground(
 	// Advance log cursor past initial output so bash_logs doesn't repeat it
 	lastLogPosition.set(id, fileContent.length);
 
-	// Task is running in background — notify when it completes
+	// Task is still running — notify when it completes
 	proc.once("exit", () => {
-		if (task.notified) return; // killed by bash_kill, skip notification
+		if (task.notified) return;
 		const timer = setTimeout(() => {
 			if (task.notified) return;
 			task.notified = true;

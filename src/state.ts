@@ -27,9 +27,11 @@ export interface BackgroundTask {
 // so we use a mutable container instead.
 export const app = {
 	sandboxEnabled: false as boolean,
+	sandboxFailed: false as boolean, // true when sandbox was requested but init failed
 	sandboxBackend: null as SandboxBackend | null,
 	currentSandboxConfig: null as SandboxRuntimeConfig | null,
 	dockerFileProxy: null as DockerFileProxy | null,
+	dockerSyncFailures: new Set<string>(), // paths that failed to sync back to container
 	taskIdCounter: 0,
 };
 

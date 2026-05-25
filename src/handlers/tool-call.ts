@@ -17,7 +17,6 @@ function log(msg: string): void {
 
 type ToolCallEvent = Parameters<Parameters<ExtensionAPI["on"]>[1]>[0];
 type ToolCallCtx = Parameters<Parameters<ExtensionAPI["on"]>[1]>[1];
-type ToolResultEvent = Parameters<Parameters<ExtensionAPI["on"]>[1]>[0] & { type: "tool_result" };
 
 export function registerToolCallInterceptor(pi: ExtensionAPI) {
 	// Before tool execution: enforce path policy + proxy files for docker
@@ -68,27 +67,38 @@ export function registerToolCallInterceptor(pi: ExtensionAPI) {
 		const proxy = app.dockerFileProxy;
 		if (!proxy) {
 			if (app.sandboxBackend?.kind === "docker") {
-				log("proxy not initialized yet");
+				log("proxy not initialized, blocking");
+				return { block: true, reason: "Docker file proxy not ready. Retry in a moment." };
 			}
 			return;
 		}
 
 		if (tool === "read") {
-			// Copy from container to temp, redirect path
-			const tempPath = proxy.copyToTemp(path);
-			if (tempPath) {
-				log(`read: redirecting ${path} → ${tempPath}`);
-				input.path = tempPath;
+			const result = proxy.copyToTemp(path);
+			if (result.kind === "temp") {
+				log(`read: redirecting ${path} → ${result.path}`);
+				input.path = result.path;
+			} else if (result.kind === "error") {
+				return { block: true, reason: result.message };
 			}
+			// "skip" — file not in container, use host path (volume mount)
 		}
 
 		if (tool === "edit") {
-			// Copy from container to temp, redirect path. After edit, sync back.
-			const tempPath = proxy.copyToTemp(path);
-			if (tempPath) {
-				input.path = tempPath;
-				// Store original path for sync-back in tool_result
+			const result = proxy.copyToTemp(path);
+			if (result.kind === "temp") {
+				input.path = result.path;
 				(ctx as any)._proxyOriginalPath = path;
+			} else if (result.kind === "error") {
+				return { block: true, reason: result.message };
+			}
+			// "skip" — file not in container, use host path (volume mount)
+			if (result.kind !== "skip") {
+				// already handled above
+			} else {
+				// Editing a host-mounted file: sync back to container isn't needed
+				// (the mount keeps it in sync). But store path for consistency.
+				(ctx as any)._proxyOriginalPath = null;
 			}
 		}
 
@@ -108,6 +118,10 @@ export function registerToolCallInterceptor(pi: ExtensionAPI) {
 		const originalPath = ctx?._proxyOriginalPath;
 		if (!originalPath) return;
 
-		app.dockerFileProxy.syncBack(originalPath);
+		const ok = app.dockerFileProxy.syncBack(originalPath);
+		if (!ok) {
+			// Track failure — logged on next tool_call for human review
+			app.dockerSyncFailures.add(originalPath);
+		}
 	});
 }

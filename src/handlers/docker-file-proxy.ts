@@ -13,6 +13,17 @@ function log(msg: string): void {
 }
 
 /**
+ * Result of copyToTemp — three states:
+ * - "temp": file copied to temp host path, use this path
+ * - "skip": file not in container, fall through to host (OK for volume mounts)
+ * - "error": file exists in container but copy failed, block the operation
+ */
+export type CopyResult =
+	| { kind: "temp"; path: string }
+	| { kind: "skip" }
+	| { kind: "error"; message: string };
+
+/**
  * Proxies file operations between a Docker container and the host.
  *
  * For reads: copies container file → temp host file, returns temp path.
@@ -30,13 +41,15 @@ export class DockerFileProxy {
 	}
 
 	/**
-	 * If the file exists in the container, copy it to a temp host file
-	 * and return the temp path. Otherwise return null (use original path).
+	 * If the file exists in the container, copy it to a temp host file.
+	 * Returns { kind: "temp", path } on success.
+	 * Returns { kind: "skip" } if file doesn't exist in container (host mount OK).
+	 * Returns { kind: "error" } if file exists but copy failed.
 	 */
-	copyToTemp(containerPath: string): string | null {
+	copyToTemp(containerPath: string): CopyResult {
 		if (!this.existsInContainer(containerPath)) {
-			log(`${containerPath} not in container, skipping`);
-			return null;
+			log(`${containerPath} not in container, skipping (host mount OK)`);
+			return { kind: "skip" };
 		}
 
 		const tempPath = join(tmpdir(), `pi-docker-proxy-${Date.now()}-${this.tempCounter++}`);
@@ -49,7 +62,7 @@ export class DockerFileProxy {
 			});
 			this.tempFiles.set(containerPath, tempPath);
 			log(`copied ${containerPath} → ${tempPath} (docker cp)`);
-			return tempPath;
+			return { kind: "temp", path: tempPath };
 		} catch {
 			// Fall back to docker exec cat (handles symlinks, text files)
 			try {
@@ -60,20 +73,20 @@ export class DockerFileProxy {
 				writeFileSync(tempPath, content);
 				this.tempFiles.set(containerPath, tempPath);
 				log(`copied ${containerPath} → ${tempPath} (docker exec cat, ${content.length}b)`);
-				return tempPath;
+				return { kind: "temp", path: tempPath };
 			} catch (e: any) {
-				log(`copy failed for ${containerPath}: ${e.stderr?.toString() || e.message}`);
-				return null;
+				const msg = e.stderr?.toString() || e.message || "unknown error";
+				log(`copy FAILED for ${containerPath}: ${msg}`);
+				return { kind: "error", message: `Failed to copy ${containerPath} from container: ${msg}` };
 			}
 		}
 	}
 
 	/**
 	 * After the core tool has written to a file, copy it to the container.
-	 * If a temp file was created (for edits), uses that. Otherwise uses the
-	 * original host path (for writes to volume-mounted paths).
+	 * Returns true on success, false on failure (logged).
 	 */
-	syncBack(containerPath: string): void {
+	syncBack(containerPath: string): boolean {
 		const tempPath = this.tempFiles.get(containerPath);
 		const sourcePath = tempPath || containerPath;
 
@@ -91,8 +104,11 @@ export class DockerFileProxy {
 				stdio: "ignore",
 				timeout: 30000,
 			});
-		} catch {
-			// best-effort
+			return true;
+		} catch (e: any) {
+			const msg = e.stderr?.toString() || e.message || "unknown error";
+			log(`syncBack FAILED for ${containerPath}: ${msg}`);
+			return false;
 		}
 	}
 

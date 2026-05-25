@@ -117,6 +117,9 @@ export function registerSessionStart(pi: ExtensionAPI) {
 							steering: true,
 						});
 					} catch (err) {
+						// Fail closed: abort sandbox, block all bash commands
+						app.sandboxFailed = true;
+						app.sandboxBackend = null;
 						ctx.ui.notify(`Sandbox init failed: ${err instanceof Error ? err.message : err}`, "error");
 					}
 				} else {
