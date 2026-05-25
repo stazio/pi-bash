@@ -101,30 +101,8 @@ export class DockerSandboxBackend implements SandboxBackend {
 		// Build volume mounts
 		const mountArgs = buildMountArgs(config);
 
-		// Run as host user so file ownership matches
-		const uid = process.getuid?.() ?? 0;
-		const gid = process.getgid?.() ?? 0;
-		const username = os.userInfo().username;
-
 		// Start detached container
-		const cmd = [
-			`docker run -d`,
-			`--name ${this.containerName}`,
-			`--label pi-sandbox-pid=${process.pid}`,
-			`--network=none`,
-			`--user ${uid}:${gid}`,
-			...mountArgs,
-			`--env PATH=/usr/local/bin:/usr/bin:/bin`,
-			`--env HOME=/home/${username}`,
-			`--env USER=${username}`,
-			`--env LANG=en_US.UTF-8`,
-			`--env TERM=xterm`,
-			`--workdir ${process.cwd()}`,
-			`${image}`,
-			`tail -f /dev/null`,
-		].join(" ");
-
-		run(cmd, { stdio: "pipe", timeout: 30000 });
+		this._startContainer(this.containerName, image, mountArgs);
 
 		// Wait for container to be healthy
 		await this.waitForHealthy(this.containerName, 10000);
@@ -168,20 +146,13 @@ export class DockerSandboxBackend implements SandboxBackend {
 		}
 	}
 
-	async _recreateContainer(config: SandboxRuntimeConfig): Promise<void> {
-		const oldName = this._activeContainerId!;
-		const orphanName = `${this.containerName}-old-${Date.now()}`;
-		const tempName = `${this.containerName}-new`;
-		const image = this.getImage();
-
-		// Start new container under temp name
-		const mountArgs = buildMountArgs(config);
+	private _startContainer(name: string, image: string, mountArgs: string[]): void {
 		const uid = process.getuid?.() ?? 0;
 		const gid = process.getgid?.() ?? 0;
 		const username = os.userInfo().username;
 		const cmd = [
 			`docker run -d`,
-			`--name ${tempName}`,
+			`--name ${name}`,
 			`--label pi-sandbox-pid=${process.pid}`,
 			`--network=none`,
 			`--user ${uid}:${gid}`,
@@ -195,8 +166,18 @@ export class DockerSandboxBackend implements SandboxBackend {
 			`${image}`,
 			`tail -f /dev/null`,
 		].join(" ");
-
 		run(cmd, { stdio: "pipe", timeout: 30000 });
+	}
+
+	async _recreateContainer(config: SandboxRuntimeConfig): Promise<void> {
+		const oldName = this._activeContainerId!;
+		const orphanName = `${this.containerName}-old-${Date.now()}`;
+		const tempName = `${this.containerName}-new`;
+		const image = this.getImage();
+
+		// Start new container under temp name
+		const mountArgs = buildMountArgs(config);
+		this._startContainer(tempName, image, mountArgs);
 		await this.waitForHealthy(tempName, 10000);
 
 		// Atomic rename swap
