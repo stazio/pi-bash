@@ -3,6 +3,7 @@ import { spawn, type ChildProcess, execSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SandboxBackend } from "./sandbox-backend";
+import { ensureGarbageCollector } from "./docker-gc-client";
 
 import os from "node:os";
 import { mkdirSync } from "node:fs";
@@ -63,6 +64,9 @@ export class DockerSandboxBackend implements SandboxBackend {
 
 	async setConfig(config: SandboxRuntimeConfig): Promise<void> {
 		if (!this.dockerAvailable) return;
+
+		// Ensure shared GC daemon is running
+		ensureGarbageCollector();
 
 		// Clean up stale containers from crashed pi instances
 		await this._cleanupStaleContainers();
