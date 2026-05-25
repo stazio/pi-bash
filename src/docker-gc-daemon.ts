@@ -6,7 +6,7 @@
 
 import { createServer, type Socket } from "node:net";
 import { execSync } from "node:child_process";
-import { mkdirSync, unlinkSync, existsSync, appendFileSync } from "node:fs";
+import { mkdirSync, unlinkSync, appendFileSync } from "node:fs";
 import { join } from "node:path";
 import os from "node:os";
 
@@ -17,133 +17,153 @@ const CLEANUP_INTERVAL_MS = 10_000;
 const SHUTDOWN_GRACE_MS = 5_000;
 
 function log(msg: string): void {
-	try {
-		mkdirSync(join(os.homedir(), ".pi", "agent", "logs"), { recursive: true });
-		appendFileSync(LOG_FILE, `[${new Date().toISOString()}] gc> ${msg}\n`);
-	} catch {}
+    try {
+        mkdirSync(join(os.homedir(), ".pi", "agent", "logs"), { recursive: true });
+        appendFileSync(LOG_FILE, `[${new Date().toISOString()}] [gc-daemon] ${msg}\n`);
+    } catch {}
 }
 
 // Containers registered by connected clients — never removed.
 const activeContainers = new Set<string>();
 
 function cleanupStaleContainers(): void {
-	try {
-		const output = execSync(
-			"docker ps -a --filter 'name=pi-sandbox-' --format '{{.Names}}'",
-			{ stdio: "pipe", encoding: "utf-8", timeout: 10000 },
-		).trim();
-		if (!output) return;
+    log(`cleanup: scanning containers (active: ${JSON.stringify([...activeContainers])})`);
+    try {
+        const output = execSync(
+            "docker ps -a --filter 'name=pi-sandbox-' --format '{{.Names}}'",
+            { stdio: "pipe", encoding: "utf-8", timeout: 10000 },
+        ).trim();
+        if (!output) {
+            log("cleanup: no containers found");
+            return;
+        }
 
-		for (const name of output.split("\n")) {
-			const trimmed = name.trim();
-			if (!trimmed) continue;
-			if (activeContainers.has(trimmed)) {
-				log(`keeping active container ${trimmed}`);
-				continue;
-			}
-			log(`removing stale container ${trimmed} (active: ${JSON.stringify([...activeContainers])})`);
-			try {
-				execSync(`docker rm -f ${trimmed}`, { stdio: "pipe", timeout: 10000 });
-			} catch {}
-		}
-	} catch {}
+        for (const name of output.split("\n")) {
+            const trimmed = name.trim();
+            if (!trimmed) continue;
+            if (activeContainers.has(trimmed)) {
+                log(`cleanup: keeping ${trimmed} (active)`);
+                continue;
+            }
+            log(`cleanup: removing stale container ${trimmed}`);
+            try {
+                execSync(`docker rm -f ${trimmed}`, { stdio: "pipe", timeout: 10000 });
+            } catch {}
+        }
+    } catch (e) {
+        log(`cleanup: error: ${e instanceof Error ? e.message : e}`);
+    }
 }
 
 function main(): void {
-	mkdirSync(RUN_DIR, { recursive: true });
-	// Remove stale socket (previous daemon may not have cleaned up)
-	try {
-		unlinkSync(SOCKET_PATH);
-	} catch {
-		// doesn't exist yet, that's fine
-	}
-	// Also try connecting to see if another daemon is already listening
-	try {
-		const { connect } = require("node:net");
-		const s = connect(SOCKET_PATH);
-		s.on("error", () => {});
-		s.destroy();
-		// Another daemon is running — exit
-		process.exit(0);
-	} catch {
-		// No existing daemon, proceed
-	}
+    log(`starting (PID ${process.pid})`);
 
-	let clientCount = 0;
-	let shutdownTimer: ReturnType<typeof setTimeout> | null = null;
-	let cleanupTimer: ReturnType<typeof setInterval> | null = null;
+    mkdirSync(RUN_DIR, { recursive: true });
 
-	const scheduleShutdown = () => {
-		if (shutdownTimer) return;
-		shutdownTimer = setTimeout(() => {
-			shutdownTimer = null;
-			log("last client gone, shutting down after grace");
-			shutdown();
-		}, SHUTDOWN_GRACE_MS);
-	};
+    // Remove stale socket
+    try {
+        unlinkSync(SOCKET_PATH);
+        log(`removed stale socket ${SOCKET_PATH}`);
+    } catch {
+        log("no stale socket to remove");
+    }
 
-	const cancelShutdown = () => {
-		if (shutdownTimer) {
-			clearTimeout(shutdownTimer);
-			shutdownTimer = null;
-		}
-	};
+    // Check if another daemon is already listening
+    try {
+        const { connect } = require("node:net");
+        const s = connect(SOCKET_PATH);
+        s.on("error", () => {});
+        s.destroy();
+        log("another daemon is already running, exiting");
+        process.exit(0);
+    } catch {
+        log("no existing daemon found, proceeding");
+    }
 
-	const shutdown = () => {
-		if (cleanupTimer) clearInterval(cleanupTimer);
-		if (shutdownTimer) { clearTimeout(shutdownTimer); shutdownTimer = null; }
-		try { unlinkSync(SOCKET_PATH); } catch {}
-		server.close(() => {
-			process.exit(0);
-		});
-		// Force exit if close hangs
-		setTimeout(() => process.exit(0), 1000);
-	};
+    let clientCount = 0;
+    let shutdownTimer: ReturnType<typeof setTimeout> | null = null;
+    let cleanupTimer: ReturnType<typeof setInterval> | null = null;
 
-	const server = createServer((socket: Socket) => {
-		cancelShutdown();
-		clientCount++;
-		log(`client connected (${clientCount} total)`);
+    const scheduleShutdown = () => {
+        if (shutdownTimer) return;
+        log(`scheduling shutdown in ${SHUTDOWN_GRACE_MS}ms`);
+        shutdownTimer = setTimeout(() => {
+            shutdownTimer = null;
+            log("grace period expired, shutting down");
+            shutdown();
+        }, SHUTDOWN_GRACE_MS);
+    };
 
-		// Per-socket: track which container name this client registered
-		let registeredName: string | null = null;
+    const cancelShutdown = () => {
+        if (shutdownTimer) {
+            clearTimeout(shutdownTimer);
+            shutdownTimer = null;
+            log("cancelled shutdown timer");
+        }
+    };
 
-		socket.setEncoding("utf8");
-		socket.on("data", (chunk: string) => {
-			log(`data received: ${JSON.stringify(chunk)}`);
-			if (registeredName) return;
-			const name = chunk.replace(/\s+/g, "").trim();
-			if (name) {
-				registeredName = name;
-				activeContainers.add(name);
-				log(`registered container ${name} (${activeContainers.size} active)`);
-			}
-		});
+    const shutdown = () => {
+        log("shutdown: stopping timers");
+        if (cleanupTimer) clearInterval(cleanupTimer);
+        if (shutdownTimer) { clearTimeout(shutdownTimer); shutdownTimer = null; }
+        try { unlinkSync(SOCKET_PATH); log("shutdown: removed socket"); } catch { log("shutdown: socket already gone"); }
+        server.close(() => {
+            log("shutdown: server closed, exiting");
+            process.exit(0);
+        });
+        setTimeout(() => { log("shutdown: force exit"); process.exit(0); }, 1000);
+    };
 
-		socket.on("end", () => {
-			if (registeredName) {
-				activeContainers.delete(registeredName);
-				log(`unregistered container ${registeredName} (${activeContainers.size} active)`);
-			}
-			clientCount = Math.max(0, clientCount - 1);
-			log(`client disconnected (${clientCount} remaining)`);
-			if (clientCount <= 0) scheduleShutdown();
-		});
-		socket.on("error", () => {});
-	});
+    const server = createServer((socket: Socket) => {
+        log(`new connection from ${socket.remoteAddress}`);
+        cancelShutdown();
+        clientCount++;
+        log(`client connected (${clientCount} total)`);
 
-	server.on("listening", () => {
-		log(`listening on ${SOCKET_PATH}`);
-		// Don't clean on startup — clients haven't registered yet.
-		// First cleanup runs after CLEANUP_INTERVAL_MS.
-		cleanupTimer = setInterval(cleanupStaleContainers, CLEANUP_INTERVAL_MS);
-	});
+        let registeredName: string | null = null;
 
-	server.on("error", (err) => {
-		log(`server error: ${err.message}`);
-	});
+        socket.setEncoding("utf8");
+        socket.on("data", (chunk: string) => {
+            log(`data received (${chunk.length} bytes): ${JSON.stringify(chunk)}`);
+            if (registeredName) return;
+            const name = chunk.replace(/\s+/g, "").trim();
+            if (name) {
+                registeredName = name;
+                activeContainers.add(name);
+                log(`registered container ${name} (${activeContainers.size} active, set: ${JSON.stringify([...activeContainers])})`);
+            } else {
+                log(`data: empty name, skipping`);
+            }
+        });
 
-	server.listen(SOCKET_PATH);
+        socket.on("end", () => {
+            log(`connection ended, registeredName=${registeredName}`);
+            if (registeredName) {
+                activeContainers.delete(registeredName);
+                log(`unregistered container ${registeredName} (${activeContainers.size} active)`);
+            }
+            clientCount = Math.max(0, clientCount - 1);
+            log(`client disconnected (${clientCount} remaining)`);
+            if (clientCount <= 0) scheduleShutdown();
+        });
+        socket.on("error", (err) => {
+            log(`socket error: ${err.message}`);
+        });
+    });
+
+    server.on("listening", () => {
+        log(`listening on ${SOCKET_PATH}`);
+        // Don't clean on startup — clients haven't registered yet.
+        cleanupTimer = setInterval(cleanupStaleContainers, CLEANUP_INTERVAL_MS);
+        log(`cleanup timer set (${CLEANUP_INTERVAL_MS}ms interval)`);
+    });
+
+    server.on("error", (err) => {
+        log(`server error: ${err.message}`);
+    });
+
+    server.listen(SOCKET_PATH);
+    log(`listen() called on ${SOCKET_PATH}`);
 }
 
 main();
