@@ -40,6 +40,14 @@ export function registerBashTool(pi: ExtensionAPI) {
 				};
 			}
 
+			// Fail closed: sandbox config exists but backend is null
+			if (app.currentSandboxConfig && !app.sandboxBackend) {
+				return {
+					content: [{ type: "text", text: "Error: sandbox backend not available." }],
+					details: { exitCode: -1 },
+				};
+			}
+
 			// timeout=undefined means wait up to 15s (all tasks go through background path)
 			const effectiveTimeout = timeout ?? 15;
 			return executeBackground(pi, command, effectiveTimeout, signal, onUpdate, ctx);
@@ -71,7 +79,7 @@ async function executeBackground(
 	const stream = createWriteStream(outputFile);
 
 	// Spawn through sandbox backend or raw
-	const proc = app.sandboxEnabled && app.sandboxBackend
+	const proc = app.sandboxBackend
 		? await app.sandboxBackend.runCommand(command, ctx.cwd)
 		: spawn("bash", ["-c", command], { cwd: ctx.cwd, stdio: ["ignore", "pipe", "pipe"], detached: true });
 

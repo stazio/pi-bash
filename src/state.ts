@@ -26,7 +26,6 @@ export interface BackgroundTask {
 // ES module `export let` bindings are read-only getters in importing modules,
 // so we use a mutable container instead.
 export const app = {
-	sandboxEnabled: false as boolean,
 	sandboxFailed: false as boolean, // true when sandbox was requested but init failed
 	sandboxBackend: null as SandboxBackend | null,
 	currentSandboxConfig: null as SandboxRuntimeConfig | null,
@@ -45,8 +44,6 @@ export const sessionPermissions = {
 };
 
 // Convenience accessors (read-only aliases for `app` scalar fields)
-export function setSandboxEnabled(v: boolean) { app.sandboxEnabled = v; }
-export function getSandboxEnabled() { return app.sandboxEnabled; }
 export function setSandboxBackend(v: SandboxBackend | null) { app.sandboxBackend = v; }
 export function getSandboxBackend() { return app.sandboxBackend; }
 export function setCurrentSandboxConfig(v: SandboxRuntimeConfig | null) { app.currentSandboxConfig = v; }

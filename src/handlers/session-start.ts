@@ -76,7 +76,6 @@ export function registerSessionStart(pi: ExtensionAPI) {
 		// Initialize sandbox
 		const noSandbox = pi.getFlag("no-sandbox") as boolean;
 		if (noSandbox) {
-			app.sandboxEnabled = false;
 			ctx.ui.notify("Sandbox disabled via --no-sandbox", "warning");
 		} else {
 			const config = loadSandboxConfig(ctx.cwd);
@@ -94,7 +93,6 @@ export function registerSessionStart(pi: ExtensionAPI) {
 						app.currentSandboxConfig = config;
 						app.sandboxBackend = backend;
 						await backend.setConfig(getEffectiveConfig(config));
-						app.sandboxEnabled = true;
 
 						// Create file proxy for docker backend
 						if (backend.kind === "docker") {

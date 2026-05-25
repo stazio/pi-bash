@@ -6,10 +6,9 @@ type SessionShutdownEvent = Parameters<Parameters<ExtensionAPI["on"]>[1]>[0];
 
 export function registerSessionShutdown(pi: ExtensionAPI) {
 	pi.on("session_shutdown", async (event: SessionShutdownEvent, _ctx) => {
-		if (app.sandboxEnabled && app.sandboxBackend) {
+		if (app.sandboxBackend) {
 			try { await app.sandboxBackend.reset(); } catch {}
 			app.sandboxBackend = null;
-			app.sandboxEnabled = false;
 		}
 		if (app.dockerFileProxy) {
 			app.dockerFileProxy.dispose();

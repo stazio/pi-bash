@@ -37,7 +37,7 @@ export function registerToolCallInterceptor(pi: ExtensionAPI) {
 		const path = resolvePathForSandbox(rawPath);
 
 		// --- Path policy enforcement ---
-		if (app.sandboxEnabled && app.currentSandboxConfig) {
+		if (app.sandboxBackend && app.currentSandboxConfig) {
 			const eff = getEffectiveConfig(app.currentSandboxConfig);
 			const denyRead = (eff.filesystem.denyRead ?? []).map(p => resolvePathForSandbox(p));
 			const allowRead = (eff.filesystem.allowRead ?? []).map(p => resolvePathForSandbox(p));

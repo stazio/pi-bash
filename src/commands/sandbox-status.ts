@@ -9,7 +9,7 @@ export function registerSandboxStatusCommand(pi: ExtensionAPI) {
 		description: "Show current sandbox state and session permissions",
 		async handler(_args, ctx: CmdCtx) {
 			const lines: string[] = [];
-			if (!app.sandboxEnabled) {
+			if (!app.sandboxBackend) {
 				lines.push("Sandbox: disabled");
 			} else {
 				const eff = getEffectiveConfig(app.currentSandboxConfig!);

@@ -133,22 +133,33 @@ function getEventHandler(mock: MockPi, event: string): MockEventHandler | undefi
 
 // We need to import the extension and call it with our mock.
 // Mock sandbox-backend so SandboxRuntimeBackend delegates to mocked methods.
-vi.mock("../src/sandbox-backend", () => ({
-	SandboxRuntimeBackend: class {
-		kind = "runtime";
-		checkDependencies = vi.fn().mockReturnValue({ errors: [], warnings: [] });
-		setConfig = vi.fn().mockResolvedValue(undefined);
-		runCommand = vi.fn().mockReturnValue({ pid: 1234, on: vi.fn(), stdout: null, stderr: null });
-		reset = vi.fn().mockResolvedValue(undefined);
-	},
-	DockerSandboxBackend: class {
-		kind = "docker";
-		checkDependencies = vi.fn().mockReturnValue({ errors: [], warnings: [] });
-		setConfig = vi.fn().mockResolvedValue(undefined);
-		runCommand = vi.fn().mockReturnValue({ pid: 1234, on: vi.fn(), stdout: null, stderr: null });
-		reset = vi.fn().mockResolvedValue(undefined);
-	},
-}));
+vi.mock("../src/sandbox-backend", async () => {
+	const { EventEmitter } = await import("node:events");
+	function createMockProc() {
+		const proc = new EventEmitter() as any;
+		proc.pid = 1234;
+		proc.stdout = null;
+		proc.stderr = null;
+		setImmediate(() => proc.emit("exit", 0, null));
+		return proc;
+	}
+	return {
+		SandboxRuntimeBackend: class {
+			kind = "runtime";
+			checkDependencies = vi.fn().mockReturnValue({ errors: [], warnings: [] });
+			setConfig = vi.fn().mockResolvedValue(undefined);
+			runCommand = vi.fn().mockImplementation(() => createMockProc());
+			reset = vi.fn().mockResolvedValue(undefined);
+		},
+		DockerSandboxBackend: class {
+			kind = "docker";
+			checkDependencies = vi.fn().mockReturnValue({ errors: [], warnings: [] });
+			setConfig = vi.fn().mockResolvedValue(undefined);
+			runCommand = vi.fn().mockImplementation(() => createMockProc());
+			reset = vi.fn().mockResolvedValue(undefined);
+		},
+	};
+});
 
 // Dynamic import after mock is set up
 const extensionModule = await import("../src/index.js");
