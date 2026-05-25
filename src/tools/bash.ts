@@ -38,12 +38,19 @@ export function registerBashTool(pi: ExtensionAPI) {
 			}
 
 			// Foreground execution
-			const wrappedCommand = app.sandboxEnabled && app.sandboxBackend
-				? await app.sandboxBackend.wrapCommand(command)
-				: command;
-			const result = await pi.exec("bash", ["-c", wrappedCommand], {
-				cwd: ctx.cwd,
-				signal,
+			const proc = app.sandboxEnabled && app.sandboxBackend
+				? app.sandboxBackend.runCommand(command, ctx.cwd)
+				: spawn("bash", ["-c", command], { cwd: ctx.cwd, stdio: ["ignore", "pipe", "pipe"] });
+
+			const result = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve) => {
+				let stdout = "";
+				let stderr = "";
+				proc.stdout?.on("data", (c: Buffer) => { stdout += c.toString(); });
+				proc.stderr?.on("data", (c: Buffer) => { stderr += c.toString(); });
+				proc.on("exit", (code) => resolve({ code, stdout, stderr }));
+				signal?.addEventListener("abort", () => {
+					try { process.kill(proc.pid, "SIGTERM"); } catch {}
+				}, { once: true });
 			});
 
 			const stdout = result.stdout ?? "";
@@ -88,18 +95,10 @@ async function executeBackground(
 	const outputFile = join(tmpDir, "output.log");
 	const stream = createWriteStream(outputFile);
 
-	// Wrap command with sandbox
-	const wrappedCommand = app.sandboxEnabled && app.sandboxBackend
-		? await app.sandboxBackend.wrapCommand(command)
-		: command;
-
-	const proc = spawn("bash", ["-c", wrappedCommand], {
-		cwd: ctx.cwd,
-		stdio: ["ignore", "pipe", "pipe"],
-		detached: false,
-		shell: false,
-		signal,
-	});
+	// Run command through sandbox backend
+	const proc = app.sandboxEnabled && app.sandboxBackend
+		? app.sandboxBackend.runCommand(command, ctx.cwd)
+		: spawn("bash", ["-c", command], { cwd: ctx.cwd, stdio: ["ignore", "pipe", "pipe"] });
 
 	const task: BackgroundTask = {
 		id,
@@ -109,6 +108,7 @@ async function executeBackground(
 		exitCode: null,
 		signal: null,
 		outputFile,
+		containerId: null,
 		notified: false,
 		notifyTimer: null,
 		process: proc,
@@ -132,10 +132,15 @@ async function executeBackground(
 	proc.stderr?.on("data", (chunk: Buffer) => { bufferedOutput += chunk.toString(); updateUI(); });
 
 	proc.on("exit", (code, sig) => {
-		task.exitCode = code;
-		task.signal = sig ?? null;
+		// Don't overwrite state if bash_kill already marked it
+		if (task.exitCode === null) {
+			task.exitCode = code;
+			task.signal = sig ?? null;
+		}
 		task.process = null;
 		stream.end();
+		tasks.delete(id);
+		lastLogPosition.delete(id);
 		persistTasks(pi);
 	});
 

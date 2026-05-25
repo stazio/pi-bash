@@ -86,6 +86,7 @@ export function registerBashWaitTool(pi: ExtensionAPI) {
 				task.signal = task.signal ?? "gone";
 				task.notified = true;
 				if (task.notifyTimer) clearTimeout(task.notifyTimer);
+
 				const fullOutput = await readFile(task.outputFile, "utf-8");
 				const output = truncateOutput(fullOutput);
 				return {

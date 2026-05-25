@@ -8,7 +8,7 @@ import {
 } from "../state";
 import { createTaskFromSaved } from "../utils";
 import { loadSandboxConfig, getEffectiveConfig } from "../sandbox-config";
-import { SandboxRuntimeBackend } from "../sandbox-backend";
+import { SandboxRuntimeBackend, DockerSandboxBackend } from "../sandbox-backend";
 
 type SessionStartCtx = Parameters<Parameters<ExtensionAPI["on"]>[1]>[0];
 
@@ -82,15 +82,19 @@ export function registerSessionStart(pi: ExtensionAPI) {
 			if (!config) {
 				// No .pi/sandbox.json — sandbox off
 			} else {
-				const backend = new SandboxRuntimeBackend();
+				const backendKind = pi.getFlag("sandbox-backend") as string;
+				const backend = backendKind === "docker"
+					? new DockerSandboxBackend()
+					: new SandboxRuntimeBackend();
 
 				const deps = backend.checkDependencies();
 				if (deps.errors.length === 0) {
 					try {
 						app.currentSandboxConfig = config;
 						app.sandboxBackend = backend;
-						await backend.initialize(getEffectiveConfig(config));
+						await backend.setConfig(getEffectiveConfig(config));
 						app.sandboxEnabled = true;
+
 						const netCount = config.network.allowedDomains.length;
 						const writeCount = getEffectiveConfig(config).filesystem.allowWrite.length;
 						ctx.ui.setStatus(

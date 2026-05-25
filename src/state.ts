@@ -15,6 +15,7 @@ export interface BackgroundTask {
 	exitCode: number | null;
 	signal: string | null;
 	outputFile: string; // path to output file
+	containerId: string | null; // which docker container this task runs in (null for runtime backend)
 	notified: boolean; // true if completion notification was sent or suppressed
 	notifyTimer: NodeJS.Timeout | null; // timer for deferred notification, cleared by bash_wait/kill
 	process: ChildProcess | null; // not serialized, set on re-attach

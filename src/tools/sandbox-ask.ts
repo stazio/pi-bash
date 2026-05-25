@@ -60,7 +60,7 @@ export function registerSandboxAskTool(pi: ExtensionAPI) {
 				const updatedConfig = loadSandboxConfig(ctx.cwd);
 				if (updatedConfig && app.sandboxBackend) {
 					app.currentSandboxConfig = updatedConfig;
-					app.sandboxBackend.updateConfig(getEffectiveConfig(app.currentSandboxConfig));
+					await app.sandboxBackend.setConfig(getEffectiveConfig(app.currentSandboxConfig));
 				}
 			}
 

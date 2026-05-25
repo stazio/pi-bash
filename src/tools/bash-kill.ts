@@ -1,7 +1,7 @@
 import { Type } from "typebox";
 import { Text } from "@earendil-works/pi-tui";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { isProcessAlive } from "../state";
+import { isProcessAlive, tasks } from "../state";
 import { findTaskOrError, persistTasks } from "../utils";
 
 export function registerBashKillTool(pi: ExtensionAPI) {
@@ -36,6 +36,8 @@ export function registerBashKillTool(pi: ExtensionAPI) {
 			if (!isProcessAlive(task.pid)) {
 				task.exitCode = -1;
 				task.signal = typeof sig === "number" ? sig.toString() : sig;
+				tasks.delete(task_id);
+				persistTasks(pi);
 				return {
 					content: [{ type: "text", text: `Task ${task_id} process (PID ${task.pid}) no longer exists.` }],
 					details: {},
@@ -60,6 +62,7 @@ export function registerBashKillTool(pi: ExtensionAPI) {
 			task.stream = null;
 			task.notified = true; // suppress deferred notification
 			if (task.notifyTimer) clearTimeout(task.notifyTimer);
+			tasks.delete(task_id);
 			persistTasks(pi);
 
 			return {

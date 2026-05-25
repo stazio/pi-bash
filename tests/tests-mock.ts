@@ -5,6 +5,23 @@ import * as fs from "node:fs/promises";
 import * as fsSync from "node:fs";
 import { join } from "node:path";
 
+// Mock spawn for foreground bash execution (non-sandboxed path)
+vi.mock("node:child_process", async () => {
+	const actual = await vi.importActual<typeof import("node:child_process")>("node:child_process");
+	const { EventEmitter } = await import("node:events");
+	return {
+		...actual,
+		spawn: vi.fn(() => {
+			const proc = new EventEmitter() as any;
+			proc.pid = 1234;
+			proc.stdout = null;
+			proc.stderr = null;
+			setImmediate(() => proc.emit("exit", 0, null));
+			return proc;
+		}),
+	};
+});
+
 // ---- Mock types ----
 
 interface MockTool {
@@ -120,17 +137,15 @@ vi.mock("../src/sandbox-backend", () => ({
 	SandboxRuntimeBackend: class {
 		kind = "runtime";
 		checkDependencies = vi.fn().mockReturnValue({ errors: [], warnings: [] });
-		initialize = vi.fn().mockResolvedValue(undefined);
-		wrapCommand = vi.fn(async (cmd: string) => cmd);
-		updateConfig = vi.fn();
+		setConfig = vi.fn().mockResolvedValue(undefined);
+		runCommand = vi.fn().mockReturnValue({ pid: 1234, on: vi.fn(), stdout: null, stderr: null });
 		reset = vi.fn().mockResolvedValue(undefined);
 	},
 	DockerSandboxBackend: class {
 		kind = "docker";
 		checkDependencies = vi.fn().mockReturnValue({ errors: [], warnings: [] });
-		initialize = vi.fn().mockResolvedValue(undefined);
-		wrapCommand = vi.fn(async (cmd: string) => cmd);
-		updateConfig = vi.fn();
+		setConfig = vi.fn().mockResolvedValue(undefined);
+		runCommand = vi.fn().mockReturnValue({ pid: 1234, on: vi.fn(), stdout: null, stderr: null });
 		reset = vi.fn().mockResolvedValue(undefined);
 	},
 }));

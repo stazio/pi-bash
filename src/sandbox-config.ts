@@ -93,7 +93,7 @@ export async function reinitializeSandbox(ctx: ReinitCtx): Promise<boolean> {
 	const config = app.currentSandboxConfig;
 	if (!config || !app.sandboxBackend) return false;
 	try {
-		app.sandboxBackend.updateConfig(getEffectiveConfig(config));
+		await app.sandboxBackend.setConfig(getEffectiveConfig(config));
 		const netCount = config.network.allowedDomains.length;
 		const writeCount = getEffectiveConfig(config).filesystem.allowWrite.length;
 		ctx.ui.setStatus(
