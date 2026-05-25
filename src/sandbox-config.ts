@@ -91,7 +91,7 @@ type ReinitCtx = Parameters<Parameters<import("@earendil-works/pi-coding-agent")
 
 export async function reinitializeSandbox(ctx: ReinitCtx): Promise<boolean> {
 	const config = app.currentSandboxConfig;
-	if (!config || !app.sandboxBackend) return false;
+	if (!config || !app.sandboxBackend) return true; // no sandbox active, nothing to reinit
 	try {
 		await app.sandboxBackend.setConfig(getEffectiveConfig(config));
 		const netCount = config.network.allowedDomains.length;

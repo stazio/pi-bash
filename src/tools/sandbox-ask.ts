@@ -52,7 +52,18 @@ export function registerSandboxAskTool(pi: ExtensionAPI) {
 				} else {
 					sessionPermissions.allowWrite.add(targetPath);
 				}
-				await reinitializeSandbox(ctx);
+				if (!await reinitializeSandbox(ctx)) {
+					// Rollback: remove the permission we just added
+					if (operation === "read") {
+						sessionPermissions.allowRead.delete(targetPath);
+					} else {
+						sessionPermissions.allowWrite.delete(targetPath);
+					}
+					return {
+						content: [{ type: "text", text: `Error: sandbox reinit failed. Permission not granted.` }],
+						details: { error: true },
+					};
+				}
 			} else {
 				// Persist to config file
 				updateSandboxConfig(persistPath, operation, targetPath);
@@ -60,7 +71,14 @@ export function registerSandboxAskTool(pi: ExtensionAPI) {
 				const updatedConfig = loadSandboxConfig(ctx.cwd);
 				if (updatedConfig && app.sandboxBackend) {
 					app.currentSandboxConfig = updatedConfig;
-					await app.sandboxBackend.setConfig(getEffectiveConfig(app.currentSandboxConfig));
+					try {
+						await app.sandboxBackend.setConfig(getEffectiveConfig(app.currentSandboxConfig));
+					} catch (err) {
+						return {
+							content: [{ type: "text", text: `Error: sandbox reinit failed: ${err instanceof Error ? err.message : err}` }],
+							details: { error: true },
+						};
+					}
 				}
 			}
 
