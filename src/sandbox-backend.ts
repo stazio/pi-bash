@@ -23,8 +23,9 @@ export interface SandboxBackend {
 	 * Run a command inside the sandbox. Returns the spawned host process.
 	 * The backend handles wrapping, spawning, and internal task tracking.
 	 * The caller owns the process lifecycle (stdout/stderr piping, exit handling).
+	 * May be async (e.g. runtime backend awaits wrapWithSandbox).
 	 */
-	runCommand(command: string, cwd: string): ChildProcess;
+	runCommand(command: string, cwd: string): ChildProcess | Promise<ChildProcess>;
 
 	/** Tear down proxies, containers, sockets, etc. */
 	reset(): Promise<void>;

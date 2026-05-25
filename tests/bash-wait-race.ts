@@ -115,11 +115,11 @@ describe("bash_wait", () => {
 	});
 
 	it('returns "Still running" when aborted via signal (polling path, no process ref)', async () => {
-		// Post-reload: no process ref, PID 1 always alive
+		// Post-reload: no process ref, use current process PID (always alive)
 		const task: BackgroundTask = {
 			id: "task-3",
 			command: "sleep 120",
-			pid: 1, // always alive
+			pid: process.pid, // always alive
 			startedAt: Date.now(),
 			exitCode: null,
 			signal: null,

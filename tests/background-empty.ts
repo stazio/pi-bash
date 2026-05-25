@@ -1,15 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { EventEmitter } from "node:events";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 // Mock spawn to emit exit immediately with empty output
 // Configurable per-test via setMockExitCode() and setMockDelayExit()
 let mockExitCode = 0;
 let mockDelayExitMs = 0; // 0 = immediate, >0 = delay (useful for timeout tests)
-const mockStream = {
-	write: vi.fn(),
-	end: vi.fn(),
-	on: vi.fn(),
-};
+
+// Mock stream: EventEmitter that emits "finish" when end() is called
+const mockStream = new EventEmitter() as EventEmitter & { write: ReturnType<typeof vi.fn>; end: ReturnType<typeof vi.fn> };
+mockStream.write = vi.fn();
+mockStream.end = vi.fn(function (this: EventEmitter) {
+	setImmediate(() => this.emit("finish"));
+});
 const mockProc = {
 	pid: 99999,
 	stdout: { pipe: vi.fn(), on: vi.fn() },

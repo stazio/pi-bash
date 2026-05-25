@@ -72,7 +72,7 @@ async function executeBackground(
 
 	// Spawn through sandbox backend or raw
 	const proc = app.sandboxEnabled && app.sandboxBackend
-		? app.sandboxBackend.runCommand(command, ctx.cwd)
+		? await app.sandboxBackend.runCommand(command, ctx.cwd)
 		: spawn("bash", ["-c", command], { cwd: ctx.cwd, stdio: ["ignore", "pipe", "pipe"], detached: true });
 
 	const task: BackgroundTask = {
@@ -104,14 +104,14 @@ async function executeBackground(
 	proc.stderr?.on("data", (chunk: Buffer) => { bufferedOutput += chunk.toString(); updateUI(); });
 
 	// Exit handler: only sets state, never deletes from map.
-	// Cleanup happens in inline completion or bash_tasks.
+	// Don't end the stream here — stdout/stderr pipes may still be draining.
+	// Stream is ended in inline completion (after readFile) or by bash_tasks cleanup.
 	proc.on("exit", (code, sig) => {
 		if (task.exitCode === null) {
 			task.exitCode = code;
 			task.signal = sig ?? null;
 		}
 		task.process = null;
-		stream.end();
 		persistTasks(pi);
 	});
 
@@ -135,6 +135,12 @@ async function executeBackground(
 
 	// If already done, return like a foreground command (inline completion)
 	if (task.exitCode !== null) {
+		// End stream and wait for pipes to drain before reading
+		stream.end();
+		await Promise.race([
+			new Promise(r => stream.on("finish", r)),
+			new Promise(r => setTimeout(r, 2000)), // safety timeout
+		]);
 		const fullOutput = await readFile(outputFile, "utf-8");
 		try { await rm(tmpDir, { recursive: true, force: true }); } catch {}
 		tasks.delete(id);

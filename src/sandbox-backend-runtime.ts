@@ -21,12 +21,12 @@ export class SandboxRuntimeBackend implements SandboxBackend {
 		}
 	}
 
-	runCommand(command: string, cwd: string): ChildProcess {
+	async runCommand(command: string, cwd: string): Promise<ChildProcess> {
 		if (!this.initialized) {
 			throw new Error("Sandbox not initialized");
 		}
-		const wrapped = SandboxManager.wrapWithSandbox(command);
-		return spawn("bash", ["-c", wrapped], { cwd, stdio: ["ignore", "pipe", "pipe"] });
+		const wrapped = await SandboxManager.wrapWithSandbox(command);
+		return spawn("bash", ["-c", wrapped], { cwd, stdio: ["ignore", "pipe", "pipe"], detached: true });
 	}
 
 	async reset(): Promise<void> {
