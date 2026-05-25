@@ -59,7 +59,7 @@ export function ensureGarbageCollector(): void {
 			// Daemon didn't start (tsx missing, bind race, etc.)
 			// Next pi instance will retry.
 		}
-	}, 1500);
+	}, 500);
 }
 
 /**

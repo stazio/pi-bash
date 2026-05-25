@@ -13,8 +13,8 @@ import os from "node:os";
 const RUN_DIR = join(os.homedir(), ".pi", "agent", "run");
 const SOCKET_PATH = join(RUN_DIR, "docker-gc.sock");
 const LOG_FILE = join(os.homedir(), ".pi", "agent", "logs", "docker-gc.log");
-const CLEANUP_INTERVAL_MS = 30_000;
-const IDLE_TIMEOUT_MS = 60_000;
+const CLEANUP_INTERVAL_MS = 10_000;
+const SHUTDOWN_GRACE_MS = 5_000;
 
 function log(msg: string): void {
 	try {
@@ -55,20 +55,28 @@ function main(): void {
 	}
 
 	let clientCount = 0;
-	let idleTimer: ReturnType<typeof setTimeout> | null = null;
+	let shutdownTimer: ReturnType<typeof setTimeout> | null = null;
 	let cleanupTimer: ReturnType<typeof setInterval> | null = null;
 
-	const resetIdle = () => {
-		if (idleTimer) clearTimeout(idleTimer);
-		idleTimer = setTimeout(() => {
-			log("no active clients, shutting down");
+	const scheduleShutdown = () => {
+		if (shutdownTimer) return; // already scheduled
+		shutdownTimer = setTimeout(() => {
+			shutdownTimer = null;
+			log("last client gone, shutting down in grace period");
 			shutdown();
-		}, IDLE_TIMEOUT_MS);
+		}, SHUTDOWN_GRACE_MS);
+	};
+
+	const cancelShutdown = () => {
+		if (shutdownTimer) {
+			clearTimeout(shutdownTimer);
+			shutdownTimer = null;
+		}
 	};
 
 	const shutdown = () => {
 		if (cleanupTimer) clearInterval(cleanupTimer);
-		if (idleTimer) clearTimeout(idleTimer);
+		if (shutdownTimer) { clearTimeout(shutdownTimer); shutdownTimer = null; }
 		server.close(() => {
 			try { unlinkSync(SOCKET_PATH); } catch {}
 			process.exit(0);
@@ -76,14 +84,14 @@ function main(): void {
 	};
 
 	const server = createServer((socket: Socket) => {
+		cancelShutdown();
 		clientCount++;
 		log(`client connected (${clientCount} total)`);
-		resetIdle();
 
 		socket.on("end", () => {
 			clientCount = Math.max(0, clientCount - 1);
 			log(`client disconnected (${clientCount} remaining)`);
-			if (clientCount <= 0) resetIdle();
+			if (clientCount <= 0) scheduleShutdown();
 		});
 		socket.on("error", () => {});
 	});
@@ -92,7 +100,6 @@ function main(): void {
 		log(`listening on ${SOCKET_PATH}`);
 		cleanupStaleContainers();
 		cleanupTimer = setInterval(cleanupStaleContainers, CLEANUP_INTERVAL_MS);
-		resetIdle();
 	});
 
 	server.on("error", (err) => {
