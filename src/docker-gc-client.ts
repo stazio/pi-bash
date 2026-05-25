@@ -1,6 +1,6 @@
 import { connect, type Socket } from "node:net";
 import { spawn } from "node:child_process";
-import { unlinkSync, mkdirSync, appendFileSync } from "node:fs";
+import { unlinkSync, mkdirSync, appendFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import os from "node:os";
@@ -69,18 +69,33 @@ export function ensureGarbageCollector(containerName: string): void {
 }
 
 function tryConnect(containerName: string): boolean {
+    if (!existsSync(SOCKET_PATH)) {
+        log(`tryConnect: socket file does not exist`);
+        return false;
+    }
+
     try {
         log(`tryConnect: connecting to ${SOCKET_PATH}`);
         const s = connect(SOCKET_PATH);
+
+        const cleanup = () => {
+            if (gcSocket === s) gcSocket = null;
+        };
+
         s.on("error", (err) => {
             log(`tryConnect: socket error: ${err.message}`);
-            if (gcSocket === s) gcSocket = null;
+            cleanup();
         });
+
+        s.on("connect", () => {
+            log(`tryConnect: connection established`);
+            const payload = containerName + "\n";
+            log(`tryConnect: writing ${JSON.stringify(payload)}`);
+            s.write(payload);
+            log(`tryConnect: registered ${containerName}`);
+        });
+
         gcSocket = s;
-        const payload = containerName + "\n";
-        log(`tryConnect: writing ${JSON.stringify(payload)}`);
-        s.write(payload);
-        log(`tryConnect: connected, registered ${containerName}`);
         return true;
     } catch (e) {
         log(`tryConnect: failed: ${e instanceof Error ? e.message : e}`);
