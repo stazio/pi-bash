@@ -129,7 +129,8 @@ function main(): void {
 
 	server.on("listening", () => {
 		log(`listening on ${SOCKET_PATH}`);
-		cleanupStaleContainers();
+		// Don't clean on startup — clients haven't registered yet.
+		// First cleanup runs after CLEANUP_INTERVAL_MS.
 		cleanupTimer = setInterval(cleanupStaleContainers, CLEANUP_INTERVAL_MS);
 	});
 
