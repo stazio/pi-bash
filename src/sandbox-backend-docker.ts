@@ -65,9 +65,6 @@ export class DockerSandboxBackend implements SandboxBackend {
 	async setConfig(config: SandboxRuntimeConfig): Promise<void> {
 		if (!this.dockerAvailable) return;
 
-		// Ensure shared GC daemon is running
-		ensureGarbageCollector();
-
 		// Clean up stale containers from crashed pi instances
 		await this._cleanupStaleContainers();
 
@@ -128,6 +125,9 @@ export class DockerSandboxBackend implements SandboxBackend {
 		this._activeContainerId = this.containerName;
 		this.containerTaskCounts.set(this.containerName, 0);
 		this.currentConfig = config;
+
+		// Register with GC daemon
+		ensureGarbageCollector(this.containerName);
 	}
 
 	private async _cleanupStaleContainers(): Promise<void> {

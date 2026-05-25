@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Docker garbage collector daemon.
-// Listens on a Unix socket; pi instances connect to keep it alive.
-// Cleans up stale pi-sandbox-* containers periodically.
-// Exits when no clients connected for 60s.
+// Protocol: client connects, sends container name on first line.
+// Daemon tracks active containers; cleanup only removes untracked ones.
+// Exits 5s after last client disconnects.
 
 import { createServer, type Socket } from "node:net";
 import { execSync } from "node:child_process";
@@ -23,27 +23,24 @@ function log(msg: string): void {
 	} catch {}
 }
 
+// Containers registered by connected clients — never removed.
+const activeContainers = new Set<string>();
+
 function cleanupStaleContainers(): void {
 	try {
 		const output = execSync(
-			"docker ps -a --filter 'name=pi-sandbox-' --format '{{.Names}} {{.Labels}}'",
+			"docker ps -a --filter 'name=pi-sandbox-' --format '{{.Names}}'",
 			{ stdio: "pipe", encoding: "utf-8", timeout: 10000 },
 		).trim();
 		if (!output) return;
 
-		for (const line of output.split("\n")) {
-			const match = line.match(/pi-sandbox-(\d+)-/);
-			if (!match) continue;
-			const pid = parseInt(match[1], 10);
-			const name = line.split(" ")[0];
+		for (const name of output.split("\n")) {
+			const trimmed = name.trim();
+			if (!trimmed || activeContainers.has(trimmed)) continue;
+			log(`removing stale container ${trimmed}`);
 			try {
-				process.kill(pid, 0);
-			} catch {
-				log(`removing stale container ${name} (PID ${pid} dead)`);
-				try {
-					execSync(`docker rm -f ${name}`, { stdio: "pipe", timeout: 10000 });
-				} catch {}
-			}
+				execSync(`docker rm -f ${trimmed}`, { stdio: "pipe", timeout: 10000 });
+			} catch {}
 		}
 	} catch {}
 }
@@ -59,10 +56,10 @@ function main(): void {
 	let cleanupTimer: ReturnType<typeof setInterval> | null = null;
 
 	const scheduleShutdown = () => {
-		if (shutdownTimer) return; // already scheduled
+		if (shutdownTimer) return;
 		shutdownTimer = setTimeout(() => {
 			shutdownTimer = null;
-			log("last client gone, shutting down in grace period");
+			log("last client gone, shutting down after grace");
 			shutdown();
 		}, SHUTDOWN_GRACE_MS);
 	};
@@ -88,7 +85,25 @@ function main(): void {
 		clientCount++;
 		log(`client connected (${clientCount} total)`);
 
+		// Per-socket: track which container name this client registered
+		let registeredName: string | null = null;
+
+		socket.setEncoding("utf8");
+		socket.on("data", (chunk: string) => {
+			if (registeredName) return; // only read first line
+			const name = chunk.trim();
+			if (name && !name.includes("\n")) {
+				registeredName = name;
+				activeContainers.add(name);
+				log(`registered container ${name} (${activeContainers.size} active)`);
+			}
+		});
+
 		socket.on("end", () => {
+			if (registeredName) {
+				activeContainers.delete(registeredName);
+				log(`unregistered container ${registeredName} (${activeContainers.size} active)`);
+			}
 			clientCount = Math.max(0, clientCount - 1);
 			log(`client disconnected (${clientCount} remaining)`);
 			if (clientCount <= 0) scheduleShutdown();

@@ -31,18 +31,18 @@ export function pingGarbageCollector(): boolean {
 }
 
 /**
- * Ensure the GC daemon is running. Spawns it if not.
+ * Ensure the GC daemon is running and register this container.
  *
  * Race safety: two pi instances may both try to spawn. Only one succeeds
  * in binding the socket; the other's daemon exits on bind error. The loser
  * then connects as a client to the winner's daemon.
  */
-export function ensureGarbageCollector(): void {
+export function ensureGarbageCollector(containerName: string): void {
 	if (gcStartAttempted) return;
 	gcStartAttempted = true;
 
-	// Try to connect to existing daemon
-	if (tryConnect()) return;
+	// Try to connect to existing daemon and register
+	if (tryConnect(containerName)) return;
 
 	// No daemon running — spawn one
 	const gc = spawn("npx", ["tsx", DAEMON_SCRIPT], {
@@ -53,9 +53,9 @@ export function ensureGarbageCollector(): void {
 	});
 	gc.unref();
 
-	// Give the daemon time to bind the socket, then connect as a client
+	// Give the daemon time to bind, then connect as a client
 	setTimeout(() => {
-		if (!tryConnect()) {
+		if (!tryConnect(containerName)) {
 			// Daemon didn't start (tsx missing, bind race, etc.)
 			// Next pi instance will retry.
 		}
@@ -63,9 +63,10 @@ export function ensureGarbageCollector(): void {
 }
 
 /**
- * Try to connect to the GC daemon. Returns true on success (socket kept alive).
+ * Connect to the GC daemon and register the container name.
+ * Keeps the socket alive for the lifetime of this pi instance.
  */
-function tryConnect(): boolean {
+function tryConnect(containerName: string): boolean {
 	if (!existsSync(SOCKET_PATH)) return false;
 	try {
 		const s = connect(SOCKET_PATH);
@@ -73,6 +74,8 @@ function tryConnect(): boolean {
 			if (gcSocket === s) gcSocket = null;
 		});
 		gcSocket = s;
+		// Send container name as first line
+		s.write(containerName + "\n");
 		return true;
 	} catch {
 		return false;
