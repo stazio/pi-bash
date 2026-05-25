@@ -11,6 +11,10 @@ export function registerSessionShutdown(pi: ExtensionAPI) {
 			app.sandboxBackend = null;
 			app.sandboxEnabled = false;
 		}
+		if (app.dockerFileProxy) {
+			app.dockerFileProxy.dispose();
+			app.dockerFileProxy = null;
+		}
 		if (event.reason === "quit") {
 			for (const task of tasks.values()) {
 				if (task.exitCode === null && isProcessAlive(task.pid)) {

@@ -9,6 +9,7 @@ import {
 import { createTaskFromSaved } from "../utils";
 import { loadSandboxConfig, getEffectiveConfig } from "../sandbox-config";
 import { SandboxRuntimeBackend, DockerSandboxBackend } from "../sandbox-backend";
+import { DockerFileProxy } from "../handlers/docker-file-proxy";
 
 type SessionStartCtx = Parameters<Parameters<ExtensionAPI["on"]>[1]>[0];
 
@@ -95,7 +96,16 @@ export function registerSessionStart(pi: ExtensionAPI) {
 						await backend.setConfig(getEffectiveConfig(config));
 						app.sandboxEnabled = true;
 
-						const netCount = config.network.allowedDomains.length;
+					// Create file proxy for docker backend
+					if (backend.kind === "docker") {
+						const containerId = (backend as DockerSandboxBackend).containerId;
+						// logged to docker-proxy.log via docker-backend
+						if (containerId) {
+							app.dockerFileProxy = new DockerFileProxy(containerId);
+						}
+					}
+
+					const netCount = config.network.allowedDomains.length;
 						const writeCount = getEffectiveConfig(config).filesystem.allowWrite.length;
 						ctx.ui.setStatus(
 							"sandbox",

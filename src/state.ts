@@ -2,6 +2,7 @@ import type { ChildProcess } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import type { SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
 import type { SandboxBackend } from "./sandbox-backend";
+import type { DockerFileProxy } from "./handlers/docker-file-proxy";
 
 export const MAX_LINES = 2000;
 export const MAX_BYTES = 50 * 1024; // 50KB
@@ -29,6 +30,7 @@ export const app = {
 	sandboxEnabled: false as boolean,
 	sandboxBackend: null as SandboxBackend | null,
 	currentSandboxConfig: null as SandboxRuntimeConfig | null,
+	dockerFileProxy: null as DockerFileProxy | null,
 	taskIdCounter: 0,
 };
 

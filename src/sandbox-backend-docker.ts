@@ -36,7 +36,10 @@ export class DockerSandboxBackend implements SandboxBackend {
 	public readonly kind = "docker";
 
 	private dockerAvailable = false;
-	private activeContainerId: string | null = null;
+	private _activeContainerId: string | null = null;
+
+	// Exposed for file proxy
+	get containerId(): string | null { return this._activeContainerId; }
 	private orphanedContainerIds = new Set<string>();
 	private containerTaskCounts = new Map<string, number>();
 	private currentConfig: SandboxRuntimeConfig | null = null;
@@ -65,7 +68,7 @@ export class DockerSandboxBackend implements SandboxBackend {
 		await this._cleanupStaleContainers();
 
 		// If already initialized, do updateConfig flow (recreate container)
-		if (this.activeContainerId && this.currentConfig) {
+		if (this._activeContainerId && this.currentConfig) {
 			const oldMounts = buildMountArgs(this.currentConfig);
 			const newMounts = buildMountArgs(config);
 			if (JSON.stringify(oldMounts) === JSON.stringify(newMounts)) return;
@@ -118,7 +121,7 @@ export class DockerSandboxBackend implements SandboxBackend {
 		// Wait for container to be healthy
 		await this.waitForHealthy(this.containerName, 10000);
 
-		this.activeContainerId = this.containerName;
+		this._activeContainerId = this.containerName;
 		this.containerTaskCounts.set(this.containerName, 0);
 		this.currentConfig = config;
 	}
@@ -155,7 +158,7 @@ export class DockerSandboxBackend implements SandboxBackend {
 	}
 
 	async _recreateContainer(config: SandboxRuntimeConfig): Promise<void> {
-		const oldName = this.activeContainerId!;
+		const oldName = this._activeContainerId!;
 		const orphanName = `${this.containerName}-old-${Date.now()}`;
 		const tempName = `${this.containerName}-new`;
 		const image = this.getImage();
@@ -191,11 +194,11 @@ export class DockerSandboxBackend implements SandboxBackend {
 		this.containerTaskCounts.set(orphanName, oldTaskCount);
 		this.containerTaskCounts.delete(oldName);
 		this.containerTaskCounts.set(this.containerName, 0);
-		this.activeContainerId = this.containerName;
+		this._activeContainerId = this.containerName;
 	}
 
 	runCommand(command: string, cwd: string): ChildProcess {
-		const containerId = this.activeContainerId;
+		const containerId = this._activeContainerId;
 		if (!containerId) {
 			throw new Error("Docker sandbox not initialized");
 		}
@@ -233,14 +236,14 @@ export class DockerSandboxBackend implements SandboxBackend {
 
 		const allIds = [
 			...this.orphanedContainerIds,
-			this.activeContainerId,
+			this._activeContainerId,
 		].filter((id): id is string => id != null);
 
 		for (const id of allIds) {
 			this.removeContainer(id);
 		}
 
-		this.activeContainerId = null;
+		this._activeContainerId = null;
 		this.orphanedContainerIds.clear();
 		this.containerTaskCounts.clear();
 		this.currentConfig = null;
