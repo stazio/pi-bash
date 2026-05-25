@@ -22,6 +22,9 @@ export class SandboxRuntimeBackend implements SandboxBackend {
 	}
 
 	runCommand(command: string, cwd: string): ChildProcess {
+		if (!this.initialized) {
+			throw new Error("Sandbox not initialized");
+		}
 		const wrapped = SandboxManager.wrapWithSandbox(command);
 		return spawn("bash", ["-c", wrapped], { cwd, stdio: ["ignore", "pipe", "pipe"] });
 	}

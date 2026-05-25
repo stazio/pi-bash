@@ -49,7 +49,6 @@ export function persistTasks(pi: ExtensionAPI) {
 			exitCode: t.exitCode,
 			signal: t.signal,
 			outputFile: t.outputFile,
-			containerId: t.containerId,
 		}));
 		pi.appendEntry("bash-tasks", data);
 		pi.appendEntry("bash-dismissed", Array.from(dismissedIds));
@@ -84,7 +83,6 @@ export function createTaskFromSaved(t: {
 	exitCode: number | null;
 	signal: string | null;
 	outputFile: string;
-	containerId?: string | null;
 }): BackgroundTask {
 	return {
 		id: t.id,
@@ -94,7 +92,6 @@ export function createTaskFromSaved(t: {
 		exitCode: t.exitCode,
 		signal: t.signal,
 		outputFile: t.outputFile,
-		containerId: t.containerId ?? null,
 		notified: false,
 		notifyTimer: null,
 		process: null,

@@ -108,7 +108,6 @@ async function executeBackground(
 		exitCode: null,
 		signal: null,
 		outputFile,
-		containerId: null,
 		notified: false,
 		notifyTimer: null,
 		process: proc,
@@ -139,8 +138,8 @@ async function executeBackground(
 		}
 		task.process = null;
 		stream.end();
-		tasks.delete(id);
-		lastLogPosition.delete(id);
+		// Don't delete from map here — inline completion or bash_tasks handles cleanup.
+		// Keeping the task allows bash_logs/bash_wait to read final output.
 		persistTasks(pi);
 	});
 

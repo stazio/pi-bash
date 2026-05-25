@@ -96,16 +96,15 @@ export function registerSessionStart(pi: ExtensionAPI) {
 						await backend.setConfig(getEffectiveConfig(config));
 						app.sandboxEnabled = true;
 
-					// Create file proxy for docker backend
-					if (backend.kind === "docker") {
-						const containerId = (backend as DockerSandboxBackend).containerId;
-						// logged to docker-proxy.log via docker-backend
-						if (containerId) {
-							app.dockerFileProxy = new DockerFileProxy(containerId);
+						// Create file proxy for docker backend
+						if (backend.kind === "docker") {
+							const containerId = (backend as DockerSandboxBackend).containerId;
+							if (containerId) {
+								app.dockerFileProxy = new DockerFileProxy(containerId);
+							}
 						}
-					}
 
-					const netCount = config.network.allowedDomains.length;
+						const netCount = config.network.allowedDomains.length;
 						const writeCount = getEffectiveConfig(config).filesystem.allowWrite.length;
 						ctx.ui.setStatus(
 							"sandbox",
