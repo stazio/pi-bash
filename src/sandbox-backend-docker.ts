@@ -280,7 +280,7 @@ export class DockerSandboxBackend implements SandboxBackend {
 	}
 
 	private getImage(): string {
-		return process.env.PI_SANDBOX_DOCKER_IMAGE ?? "debian:13";
+		return process.env.PI_SANDBOX_DOCKER_IMAGE ?? "pi-sandbox:latest";
 	}
 }
 
