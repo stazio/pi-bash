@@ -13,14 +13,12 @@ function log(msg: string): void {
 }
 
 /**
- * Result of copyToTemp — three states:
+ * Result of copyToTemp — two states:
  * - "temp": file copied to temp host path, use this path
- * - "skip": file not in container, fall through to host (OK for volume mounts)
- * - "error": file exists in container but copy failed, block the operation
+ * - "error": file not accessible in container, block the operation
  */
 export type CopyResult =
 	| { kind: "temp"; path: string }
-	| { kind: "skip" }
 	| { kind: "error"; message: string };
 
 /**
@@ -43,13 +41,12 @@ export class DockerFileProxy {
 	/**
 	 * If the file exists in the container, copy it to a temp host file.
 	 * Returns { kind: "temp", path } on success.
-	 * Returns { kind: "skip" } if file doesn't exist in container (host mount OK).
-	 * Returns { kind: "error" } if file exists but copy failed.
+	 * Returns { kind: "error" } if file doesn't exist or copy failed.
 	 */
 	copyToTemp(containerPath: string): CopyResult {
 		if (!this.existsInContainer(containerPath)) {
-			log(`${containerPath} not in container, skipping (host mount OK)`);
-			return { kind: "skip" };
+			log(`${containerPath} not in container, blocking`);
+			return { kind: "error", message: `${containerPath} does not exist in sandbox` };
 		}
 
 		const tempPath = join(tmpdir(), `pi-docker-proxy-${Date.now()}-${this.tempCounter++}`);

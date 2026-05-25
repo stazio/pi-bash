@@ -78,10 +78,9 @@ export function registerToolCallInterceptor(pi: ExtensionAPI) {
 			if (result.kind === "temp") {
 				log(`read: redirecting ${path} → ${result.path}`);
 				input.path = result.path;
-			} else if (result.kind === "error") {
+			} else {
 				return { block: true, reason: result.message };
 			}
-			// "skip" — file not in container, use host path (volume mount)
 		}
 
 		if (tool === "edit") {
@@ -89,16 +88,8 @@ export function registerToolCallInterceptor(pi: ExtensionAPI) {
 			if (result.kind === "temp") {
 				input.path = result.path;
 				(ctx as any)._proxyOriginalPath = path;
-			} else if (result.kind === "error") {
-				return { block: true, reason: result.message };
-			}
-			// "skip" — file not in container, use host path (volume mount)
-			if (result.kind !== "skip") {
-				// already handled above
 			} else {
-				// Editing a host-mounted file: sync back to container isn't needed
-				// (the mount keeps it in sync). But store path for consistency.
-				(ctx as any)._proxyOriginalPath = null;
+				return { block: true, reason: result.message };
 			}
 		}
 
