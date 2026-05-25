@@ -296,12 +296,19 @@ function buildMountArgs(config: SandboxRuntimeConfig): string[] {
 	const args: string[] = [];
 	const rwPaths = new Set(config.filesystem.allowWrite);
 	for (const p of config.filesystem.allowWrite) {
-		args.push(`--volume ${p}:${p}:rw`);
+		if (isMountablePath(p)) args.push(`--volume ${p}:${p}:rw`);
 	}
 	for (const p of config.filesystem.allowRead ?? []) {
-		if (!rwPaths.has(p)) {
+		if (!rwPaths.has(p) && isMountablePath(p)) {
 			args.push(`--volume ${p}:${p}:ro`);
 		}
 	}
 	return args;
+}
+
+// Docker can't mount to / or to a path that's a prefix of another mount.
+// Skip root and let the container's default filesystem handle it.
+function isMountablePath(p: string): boolean {
+	const normalized = p.endsWith("/") ? p.slice(0, -1) : p;
+	return normalized !== "/";
 }
