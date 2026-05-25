@@ -15,8 +15,8 @@ mockStream.end = vi.fn(function (this: EventEmitter) {
 });
 const mockProc = {
 	pid: 99999,
-	stdout: { pipe: vi.fn(), on: vi.fn() },
-	stderr: { pipe: vi.fn(), on: vi.fn() },
+	stdout: { pipe: vi.fn(), on: vi.fn(), unpipe: vi.fn() },
+	stderr: { pipe: vi.fn(), on: vi.fn(), unpipe: vi.fn() },
 	on: vi.fn((event: string, cb: (...args: any[]) => void) => {
 		if (event === "exit") {
 			if (mockDelayExitMs > 0) {

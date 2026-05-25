@@ -143,12 +143,12 @@ async function executeBackground(
 
 	// If already done, return like a foreground command (inline completion)
 	if (task.exitCode !== null) {
-		// End stream and wait for pipes to drain before reading
+		// Unpipe and close stream so file is flushed before reading
+		proc.stdout?.unpipe(stream);
+		proc.stderr?.unpipe(stream);
 		stream.end();
-		await Promise.race([
-			new Promise(r => stream.on("finish", r)),
-			new Promise(r => setTimeout(r, 2000)), // safety timeout
-		]);
+		// Brief flush — file system syncs on close, no need to wait for finish
+		await new Promise(r => setTimeout(r, 50));
 		const fullOutput = await readFile(outputFile, "utf-8");
 		try { await rm(tmpDir, { recursive: true, force: true }); } catch {}
 		tasks.delete(id);
