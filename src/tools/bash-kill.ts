@@ -36,7 +36,6 @@ export function registerBashKillTool(pi: ExtensionAPI) {
 			if (!isProcessAlive(task.pid)) {
 				task.exitCode = -1;
 				task.signal = typeof sig === "number" ? sig.toString() : sig;
-				tasks.delete(task_id);
 				persistTasks(pi);
 				return {
 					content: [{ type: "text", text: `Task ${task_id} process (PID ${task.pid}) no longer exists.` }],
@@ -62,7 +61,6 @@ export function registerBashKillTool(pi: ExtensionAPI) {
 			task.stream = null;
 			task.notified = true; // suppress deferred notification
 			if (task.notifyTimer) clearTimeout(task.notifyTimer);
-			tasks.delete(task_id);
 			persistTasks(pi);
 
 			return {
