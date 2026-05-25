@@ -30,7 +30,7 @@ function cleanupStaleContainers(): void {
     log(`cleanup: scanning containers (active: ${JSON.stringify([...activeContainers])})`);
     try {
         const output = execSync(
-            "docker ps -a --filter 'name=pi-sandbox-' --format '{{.Names}}'",
+            "docker ps -a --filter 'name=pi-sandbox-' --format '{{.Names}} {{.Status}}'",
             { stdio: "pipe", encoding: "utf-8", timeout: 10000 },
         ).trim();
         if (!output) {
@@ -38,16 +38,24 @@ function cleanupStaleContainers(): void {
             return;
         }
 
-        for (const name of output.split("\n")) {
-            const trimmed = name.trim();
-            if (!trimmed) continue;
-            if (activeContainers.has(trimmed)) {
-                log(`cleanup: keeping ${trimmed} (active)`);
+        for (const line of output.split("\n")) {
+            const parts = line.trim().split(/\s+/);
+            const name = parts[0];
+            const status = parts.slice(1).join(" ");
+            if (!name) continue;
+            if (activeContainers.has(name)) {
+                log(`cleanup: keeping ${name} (active)`);
                 continue;
             }
-            log(`cleanup: removing stale container ${trimmed}`);
+            if (status.includes("Up")) {
+                log(`cleanup: stopping orphaned container ${name} (${status})`);
+                try {
+                    execSync(`docker stop -t 5 ${name}`, { stdio: "pipe", timeout: 15000 });
+                } catch {}
+            }
+            log(`cleanup: removing stale container ${name}`);
             try {
-                execSync(`docker rm -f ${trimmed}`, { stdio: "pipe", timeout: 10000 });
+                execSync(`docker rm -f ${name}`, { stdio: "pipe", timeout: 10000 });
             } catch {}
         }
     } catch (e) {
