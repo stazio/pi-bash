@@ -81,11 +81,13 @@ export class DockerFileProxy {
 
 	/**
 	 * After the core tool has written to a file, copy it to the container.
+	 * @param containerPath - target path inside container
+	 * @param sourcePath - optional explicit source path (for writes redirected to temp)
 	 * Returns true on success, false on failure (logged).
 	 */
-	syncBack(containerPath: string): boolean {
+	syncBack(containerPath: string, sourcePath?: string | null): boolean {
 		const tempPath = this.tempFiles.get(containerPath);
-		const sourcePath = tempPath || containerPath;
+		const resolvedSource = sourcePath || tempPath || containerPath;
 
 		try {
 			const parentDir = containerPath.includes("/")
@@ -97,7 +99,7 @@ export class DockerFileProxy {
 					timeout: 10000,
 				});
 			}
-			execSync(`docker cp "${sourcePath}" ${this.containerId}:${containerPath}`, {
+			execSync(`docker cp "${resolvedSource}" ${this.containerId}:${containerPath}`, {
 				stdio: "ignore",
 				timeout: 30000,
 			});

@@ -94,8 +94,13 @@ export function registerToolCallInterceptor(pi: ExtensionAPI) {
 		}
 
 		if (tool === "write") {
-			// For writes, the file may not exist yet. After write, sync to container.
+			// Write to a temp file, then sync to container after.
+			// This ensures the write never touches the host at the target path.
+			const tempPath = join(require("node:os").tmpdir(), `pi-docker-write-${Date.now()}`);
+			log(`write: redirecting ${path} → ${tempPath}`);
+			input.path = tempPath;
 			(ctx as any)._proxyOriginalPath = path;
+			(ctx as any)._proxyTempPath = tempPath;
 		}
 	});
 
@@ -109,10 +114,17 @@ export function registerToolCallInterceptor(pi: ExtensionAPI) {
 		const originalPath = ctx?._proxyOriginalPath;
 		if (!originalPath) return;
 
-		const ok = app.dockerFileProxy.syncBack(originalPath);
+		// For writes, source is the temp file. For edits, source is tracked by proxy.
+		const tempPath = ctx?._proxyTempPath;
+		const ok = app.dockerFileProxy.syncBack(originalPath, tempPath || null);
 		if (!ok) {
 			// Track failure — logged on next tool_call for human review
 			app.dockerSyncFailures.add(originalPath);
+		}
+
+		// Clean up temp file
+		if (tempPath) {
+			try { require("node:fs").unlinkSync(tempPath); } catch {}
 		}
 	});
 }
