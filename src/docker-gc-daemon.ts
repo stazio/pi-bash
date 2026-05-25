@@ -47,8 +47,22 @@ function cleanupStaleContainers(): void {
 
 function main(): void {
 	mkdirSync(RUN_DIR, { recursive: true });
-	if (existsSync(SOCKET_PATH)) {
-		try { unlinkSync(SOCKET_PATH); } catch {}
+	// Remove stale socket (previous daemon may not have cleaned up)
+	try {
+		unlinkSync(SOCKET_PATH);
+	} catch {
+		// doesn't exist yet, that's fine
+	}
+	// Also try connecting to see if another daemon is already listening
+	try {
+		const { connect } = require("node:net");
+		const s = connect(SOCKET_PATH);
+		s.on("error", () => {});
+		s.destroy();
+		// Another daemon is running — exit
+		process.exit(0);
+	} catch {
+		// No existing daemon, proceed
 	}
 
 	let clientCount = 0;
@@ -74,10 +88,12 @@ function main(): void {
 	const shutdown = () => {
 		if (cleanupTimer) clearInterval(cleanupTimer);
 		if (shutdownTimer) { clearTimeout(shutdownTimer); shutdownTimer = null; }
+		try { unlinkSync(SOCKET_PATH); } catch {}
 		server.close(() => {
-			try { unlinkSync(SOCKET_PATH); } catch {}
 			process.exit(0);
 		});
+		// Force exit if close hangs
+		setTimeout(() => process.exit(0), 1000);
 	};
 
 	const server = createServer((socket: Socket) => {

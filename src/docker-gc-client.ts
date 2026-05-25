@@ -1,6 +1,5 @@
 import { connect, type Socket } from "node:net";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import os from "node:os";
@@ -19,16 +18,19 @@ let gcSocket: Socket | null = null;
  * Check if the GC daemon is alive by connecting to its socket.
  */
 export function pingGarbageCollector(): boolean {
-	if (!existsSync(SOCKET_PATH)) return false;
 	try {
 		const s = connect(SOCKET_PATH);
 		s.on("error", () => {});
 		s.destroy();
 		return true;
 	} catch {
+		// Clean up stale socket file
+		try { unlinkSync(SOCKET_PATH); } catch {}
 		return false;
 	}
 }
+
+import { unlinkSync } from "node:fs";
 
 /**
  * Ensure the GC daemon is running and register this container.
@@ -67,7 +69,6 @@ export function ensureGarbageCollector(containerName: string): void {
  * Keeps the socket alive for the lifetime of this pi instance.
  */
 function tryConnect(containerName: string): boolean {
-	if (!existsSync(SOCKET_PATH)) return false;
 	try {
 		const s = connect(SOCKET_PATH);
 		s.on("error", () => {
