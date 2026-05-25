@@ -101,15 +101,22 @@ export class DockerSandboxBackend implements SandboxBackend {
 		// Build volume mounts
 		const mountArgs = buildMountArgs(config);
 
+		// Run as host user so file ownership matches
+		const uid = process.getuid?.() ?? 0;
+		const gid = process.getgid?.() ?? 0;
+		const username = os.userInfo().username;
+
 		// Start detached container
 		const cmd = [
 			`docker run -d`,
 			`--name ${this.containerName}`,
 			`--label pi-sandbox-pid=${process.pid}`,
 			`--network=none`,
+			`--user ${uid}:${gid}`,
 			...mountArgs,
 			`--env PATH=/usr/local/bin:/usr/bin:/bin`,
-			`--env HOME=/root`,
+			`--env HOME=/home/${username}`,
+			`--env USER=${username}`,
 			`--env LANG=en_US.UTF-8`,
 			`--env TERM=xterm`,
 			`--workdir ${process.cwd()}`,
@@ -169,14 +176,19 @@ export class DockerSandboxBackend implements SandboxBackend {
 
 		// Start new container under temp name
 		const mountArgs = buildMountArgs(config);
+		const uid = process.getuid?.() ?? 0;
+		const gid = process.getgid?.() ?? 0;
+		const username = os.userInfo().username;
 		const cmd = [
 			`docker run -d`,
 			`--name ${tempName}`,
 			`--label pi-sandbox-pid=${process.pid}`,
 			`--network=none`,
+			`--user ${uid}:${gid}`,
 			...mountArgs,
 			`--env PATH=/usr/local/bin:/usr/bin:/bin`,
-			`--env HOME=/root`,
+			`--env HOME=/home/${username}`,
+			`--env USER=${username}`,
 			`--env LANG=en_US.UTF-8`,
 			`--env TERM=xterm`,
 			`--workdir ${process.cwd()}`,
