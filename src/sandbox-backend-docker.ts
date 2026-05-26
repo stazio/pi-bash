@@ -158,7 +158,6 @@ export class DockerSandboxBackend implements SandboxBackend {
 			`docker run -d`,
 			`--name ${name}`,
 			`--label pi-sandbox-pid=${process.pid}`,
-			`--network=none`,
 			`--user ${uid}:${gid}`,
 			...mountArgs,
 			`--env PATH=/usr/local/bin:/usr/bin:/bin`,

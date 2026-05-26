@@ -61,6 +61,9 @@ export function getEffectiveConfig(base: SandboxRuntimeConfig): SandboxRuntimeCo
 
 	return {
 		...base,
+		// Unrestricted network: omit allowedDomains so sandbox-runtime skips network filtering.
+		// The runtime checks `allowedDomains !== undefined` to decide whether to apply restrictions.
+		network: undefined as any,
 		filesystem: {
 			...base.filesystem,
 			allowRead,
