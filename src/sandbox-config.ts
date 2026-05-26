@@ -93,9 +93,15 @@ export async function reinitializeSandbox(ctx: ReinitCtx): Promise<boolean> {
 	const config = app.currentSandboxConfig;
 	if (!config || !app.sandboxBackend) return true; // no sandbox active, nothing to reinit
 	try {
-		await app.sandboxBackend.setConfig(getEffectiveConfig(config));
+		const eff = getEffectiveConfig(config);
+		// Force recreate for backends that support it (Docker), bypassing mount comparison
+		if (app.sandboxBackend.recreateContainer) {
+			await app.sandboxBackend.recreateContainer(eff);
+		} else {
+			await app.sandboxBackend.setConfig(eff);
+		}
 		const netCount = config.network.allowedDomains.length;
-		const writeCount = getEffectiveConfig(config).filesystem.allowWrite.length;
+		const writeCount = eff.filesystem.allowWrite.length;
 		ctx.ui.setStatus(
 			"sandbox",
 			ctx.ui.theme.fg("accent", `🔒 Sandbox: ${netCount} domains, ${writeCount} write paths`),

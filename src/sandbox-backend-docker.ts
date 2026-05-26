@@ -162,6 +162,12 @@ export class DockerSandboxBackend implements SandboxBackend {
 			...mountArgs,
 			`--env HOME=/home/${username}`,
 			`--env USER=${username}`,
+			`--env USER_NAME=${username}`,
+			`--env USER_ID=${uid}`,
+			`--env GROUP_ID=${gid}`,
+			`--env CARGO_HOME=/home/staz/.pi/agent/cargo`,
+			`--env RUSTUP_HOME=/home/staz/.pi/agent/rustup`,
+			`--env PATH=/home/staz/.pi/agent/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`,
 			`--env LANG=en_US.UTF-8`,
 			`--env TERM=xterm`,
 			`--workdir ${process.cwd()}`,
@@ -171,7 +177,13 @@ export class DockerSandboxBackend implements SandboxBackend {
 		run(cmd, { stdio: "pipe", timeout: 30000 });
 	}
 
-	async _recreateContainer(config: SandboxRuntimeConfig): Promise<void> {
+	/** Recreate container with new config (public for sandbox_ask reinit). */
+	async recreateContainer(config: SandboxRuntimeConfig): Promise<void> {
+		await this._recreateContainer(config);
+		this.currentConfig = config;
+	}
+
+	private async _recreateContainer(config: SandboxRuntimeConfig): Promise<void> {
 		const oldName = this._activeContainerId!;
 		const orphanName = `${this.containerName}-old-${Date.now()}`;
 		const tempName = `${this.containerName}-new`;
@@ -296,17 +308,25 @@ export class DockerSandboxBackend implements SandboxBackend {
 /** Build --volume args from config. rw paths take precedence over ro. */
 function buildMountArgs(config: SandboxRuntimeConfig): string[] {
 	const args: string[] = [];
-	const rwPaths = new Set(config.filesystem.allowWrite);
-	for (const p of config.filesystem.allowWrite) {
-		if (isMountablePath(p)) args.push(`--volume ${p}:${p}:rw`);
-	}
-	for (const p of config.filesystem.allowRead ?? []) {
-		if (!rwPaths.has(p) && isMountablePath(p)) {
+	const sortByDepth = (a: string, b: string) => a.split("/").length - b.split("/").length;
+
+	const rwSet = new Set(config.filesystem.allowWrite);
+
+	// ro mounts first (shallow → deep), then rw mounts (shallow → deep).
+	// Later mounts override earlier ones for their specific path,
+	// so rw children override ro parents.
+	for (const p of (config.filesystem.allowRead ?? []).filter(isMountablePath).sort(sortByDepth)) {
+		if (!rwSet.has(p)) {
 			args.push(`--volume ${p}:${p}:ro`);
 		}
 	}
+	for (const p of config.filesystem.allowWrite.filter(isMountablePath).sort(sortByDepth)) {
+		args.push(`--volume ${p}:${p}:rw`);
+	}
 	return args;
 }
+
+// Check if child is under parent (both must be normalized absolute paths).
 
 // Docker can't mount to / or to a path that's a prefix of another mount.
 // Skip root and let the container's default filesystem handle it.

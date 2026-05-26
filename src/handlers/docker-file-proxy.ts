@@ -125,12 +125,12 @@ export class DockerFileProxy {
 				: ".";
 			if (parentDir) {
 				execSync(`docker exec -i ${id} mkdir -p "${parentDir}"`, {
-					stdio: "ignore",
+					stdio: "pipe",
 					timeout: 10000,
 				});
 			}
 			execSync(`docker cp "${resolvedSource}" ${id}:"${containerPath}"`, {
-				stdio: "ignore",
+				stdio: "pipe",
 				timeout: 30000,
 			});
 			return true;

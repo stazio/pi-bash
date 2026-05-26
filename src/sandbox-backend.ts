@@ -20,6 +20,13 @@ export interface SandboxBackend {
 	setConfig(config: SandboxRuntimeConfig): Promise<void>;
 
 	/**
+	 * Force recreate the sandbox with new config (bypasses mount comparison).
+	 * Used by sandbox_ask to apply permission changes immediately.
+	 * Optional — only Docker backend implements this.
+	 */
+	recreateContainer?(config: SandboxRuntimeConfig): Promise<void>;
+
+	/**
 	 * Run a command inside the sandbox. Returns the spawned host process.
 	 * The backend handles wrapping, spawning, and internal task tracking.
 	 * The caller owns the process lifecycle (stdout/stderr piping, exit handling).
