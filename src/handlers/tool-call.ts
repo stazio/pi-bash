@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { join } from "node:path";
 import { app } from "../state";
 import { log, resolvePathForSandbox, isPathUnder } from "../utils";
 import { getEffectiveConfig } from "../sandbox-config";

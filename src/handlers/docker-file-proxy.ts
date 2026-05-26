@@ -3,6 +3,7 @@ import { unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { log } from "../utils";
+import { app } from "../state";
 
 /**
  * Result of copyToTemp — two states:
@@ -20,14 +21,33 @@ export type CopyResult =
  * For edits: copies container file → temp host file, returns temp path.
  *   After core tool modifies temp, call `syncBack` to copy it back.
  * Temp files are cleaned up on disposal.
+ *
+ * Container ID is resolved dynamically from the active sandbox backend,
+ * so it stays valid across reloads and sandbox disable/enable cycles.
  */
 export class DockerFileProxy {
 	private tempFiles = new Map<string, string>(); // containerPath → tempPath
-	private containerId: string;
 	private tempCounter = 0;
 
-	constructor(containerId: string) {
-		this.containerId = containerId;
+	private getContainerId(): string | null {
+		const backend = app.sandboxBackend;
+		if (backend?.kind === "docker" && "containerId" in backend) {
+			return (backend as any).containerId;
+		}
+		return null;
+	}
+
+	/** Check if the active container exists and is running. */
+	private isContainerAlive(id: string): boolean {
+		try {
+			const result = execSync(`docker inspect ${id} --format '{{.State.Running}}'`, {
+				stdio: "pipe",
+				timeout: 5000,
+			}).toString().trim();
+			return result === "true";
+		} catch {
+			return false;
+		}
 	}
 
 	/**
@@ -36,12 +56,18 @@ export class DockerFileProxy {
 	 * Returns { kind: "error" } if file doesn't exist or copy failed.
 	 */
 	copyToTemp(containerPath: string): CopyResult {
+		const id = this.getContainerId();
+		if (!id || !this.isContainerAlive(id)) {
+			log(`copyToTemp: no active container for ${containerPath}`);
+			return { kind: "error", message: `Docker sandbox not active` };
+		}
+
 		const tempPath = join(tmpdir(), `pi-docker-proxy-${Date.now()}-${this.tempCounter++}`);
 
 		// Try docker cp first (handles directories, preserves metadata).
 		// If file doesn't exist, docker cp fails — no separate exists check needed.
 		try {
-			execSync(`docker cp ${this.containerId}:"${containerPath}" "${tempPath}"`, {
+			execSync(`docker cp ${id}:"${containerPath}" "${tempPath}"`, {
 				stdio: "pipe",
 				timeout: 30000,
 			});
@@ -54,7 +80,7 @@ export class DockerFileProxy {
 				// Not a "file not found" error — fall back to docker exec cat
 				try {
 					const content = execSync(
-						`docker exec -i ${this.containerId} cat "${containerPath}"`,
+						`docker exec -i ${id} cat "${containerPath}"`,
 						{ stdio: ["ignore", "pipe", "pipe"], maxBuffer: 50 * 1024 * 1024 },
 					);
 					writeFileSync(tempPath, content);
@@ -79,6 +105,12 @@ export class DockerFileProxy {
 	 * Returns true on success, false on failure (logged).
 	 */
 	syncBack(containerPath: string, sourcePath?: string | null): boolean {
+		const id = this.getContainerId();
+		if (!id || !this.isContainerAlive(id)) {
+			log(`syncBack: no active container for ${containerPath}`);
+			return false;
+		}
+
 		const tempPath = this.tempFiles.get(containerPath);
 		const resolvedSource = sourcePath || tempPath;
 		if (!resolvedSource) {
@@ -92,12 +124,12 @@ export class DockerFileProxy {
 				? containerPath.slice(0, containerPath.lastIndexOf("/"))
 				: ".";
 			if (parentDir) {
-				execSync(`docker exec -i ${this.containerId} mkdir -p "${parentDir}"`, {
+				execSync(`docker exec -i ${id} mkdir -p "${parentDir}"`, {
 					stdio: "ignore",
 					timeout: 10000,
 				});
 			}
-			execSync(`docker cp "${resolvedSource}" ${this.containerId}:"${containerPath}"`, {
+			execSync(`docker cp "${resolvedSource}" ${id}:"${containerPath}"`, {
 				stdio: "ignore",
 				timeout: 30000,
 			});

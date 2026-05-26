@@ -20,6 +20,15 @@ function gcLog(msg: string): void {
 let gcStartAttempted = false;
 let gcSocket: Socket | null = null;
 
+/** Reset state after sandbox disable, so re-enable can re-register. */
+export function resetGcState(): void {
+	gcStartAttempted = false;
+	if (gcSocket) {
+		gcSocket.destroy();
+		gcSocket = null;
+	}
+}
+
 export function pingGarbageCollector(): boolean {
     try {
         const s = connect(SOCKET_PATH);

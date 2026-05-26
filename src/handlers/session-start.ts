@@ -76,11 +76,17 @@ export function registerSessionStart(pi: ExtensionAPI) {
 		// Initialize sandbox
 		const noSandbox = pi.getFlag("no-sandbox") as boolean;
 		if (noSandbox) {
+			app.sandboxBackend = null;
+			app.dockerFileProxy = null;
 			ctx.ui.notify("Sandbox disabled via --no-sandbox", "warning");
 		} else {
 			const config = loadSandboxConfig(ctx.cwd);
 			if (!config) {
-				// No .pi/sandbox.json — sandbox off
+				// No .pi/sandbox.json — sandbox off, clear any stale state
+				app.sandboxBackend = null;
+				app.currentSandboxConfig = null;
+				app.dockerFileProxy = null;
+				app.sandboxFailed = false;
 			} else {
 				const backendKind = pi.getFlag("sandbox-backend") as string;
 				const backend = backendKind === "docker"
@@ -94,12 +100,11 @@ export function registerSessionStart(pi: ExtensionAPI) {
 						app.sandboxBackend = backend;
 						await backend.setConfig(getEffectiveConfig(config));
 
-						// Create file proxy for docker backend
+						// Create file proxy for docker backend (resolves container ID dynamically)
 						if (backend.kind === "docker") {
-							const containerId = (backend as DockerSandboxBackend).containerId;
-							if (containerId) {
-								app.dockerFileProxy = new DockerFileProxy(containerId);
-							}
+							app.dockerFileProxy = new DockerFileProxy();
+						} else {
+							app.dockerFileProxy = null;
 						}
 
 						const netCount = config.network.allowedDomains.length;
@@ -118,6 +123,7 @@ export function registerSessionStart(pi: ExtensionAPI) {
 						// Fail closed: abort sandbox, block all bash commands
 						app.sandboxFailed = true;
 						app.sandboxBackend = null;
+						app.dockerFileProxy = null;
 						ctx.ui.notify(`Sandbox init failed: ${err instanceof Error ? err.message : err}`, "error");
 					}
 				} else {
