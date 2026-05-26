@@ -12,8 +12,12 @@ pi-bash/
 ├── src/
 │   ├── index.ts              # Extension entry point — registers all tools/handlers/commands
 │   ├── state.ts              # Module-level mutable state (app, tasks, permissions)
+│   ├── sandbox-backend.ts    # SandboxBackend interface + SandboxRuntimeBackend impl
+│   ├── sandbox-backend-docker.ts  # DockerSandboxBackend impl (fully wired in)
 │   ├── sandbox-config.ts     # Config loading, merging, reinitialization
-│   ├── utils.ts              # Path resolution, output truncation, task formatting
+│   ├── docker-gc-client.ts   # Docker GC client (registers containers with daemon)
+│   ├── docker-gc-daemon.ts   # Docker GC daemon (socket-based, lazy cleanup)
+│   ├── utils.ts              # Shared logger, path resolution, output truncation, task formatting
 │   ├── tools/
 │   │   ├── bash.ts           # Core bash tool (foreground + background execution)
 │   │   ├── bash-tasks.ts     # List background tasks
@@ -23,13 +27,11 @@ pi-bash/
 │   │   └── sandbox-ask.ts    # Request sandbox permission for a path
 │   ├── handlers/
 │   │   ├── session-start.ts  # Restore tasks, initialize sandbox on session start
-│   │   ├── session-shutdown.ts # Kill background tasks on quit
-│   │   └── tool-call.ts      # Intercept tool calls for sandbox messaging
+│   │   ├── session-shutdown.ts # Kill background tasks, dispose proxy on quit
+│   │   ├── tool-call.ts      # Intercept tool calls: path policy + docker file proxy + transparency
+│   │   └── docker-file-proxy.ts  # Proxies file read/edit/write through temp files
 │   └── commands/
-│       ├── sandbox-enable.ts # Enable sandboxing
-│       ├── sandbox-disable.ts # Disable sandboxing
-│       ├── sandbox-status.ts # Show sandbox status
-│       └── sandbox-clear.ts  # Clear session permissions
+│       └── sandbox-commands.ts  # sandbox-enable, sandbox-disable, sandbox-status, sandbox-clear
 ├── tests/
 └── vitest.config.ts
 ```
@@ -38,12 +40,12 @@ pi-bash/
 
 ### Overview
 
-Commands are sandboxed via a **SandboxBackend** interface (`src/sandbox-backend.ts`). The active backend is stored in `app.sandboxBackend` in `state.ts`. All sandbox operations (wrap, update, reset) go through this interface — no code outside `sandbox-backend.ts` calls `SandboxManager` directly.
+Commands are sandboxed via a **SandboxBackend** interface (`src/sandbox-backend.ts`). The active backend is stored in `app.sandboxBackend` in `state.ts`. All sandbox operations go through this interface.
 
-Two backend classes exist:
+Two backend classes exist, selected by the `sandbox-backend` flag:
 
-1. **`SandboxRuntimeBackend`** (active) — uses `@anthropic-ai/sandbox-runtime` (symlinked from `../sandbox-runtime`). On Linux, this uses **bubblewrap** (`bwrap`) for filesystem isolation and **socat** for network bridging. On macOS, uses **seatbelt** profiles.
-2. **`DockerSandboxBackend`** (stub, not wired in) — runs commands inside ephemeral Docker containers. Not yet connected to the extension.
+1. **`SandboxRuntimeBackend`** — uses `@anthropic-ai/sandbox-runtime` (symlinked from `../sandbox-runtime`). On Linux, this uses **bubblewrap** (`bwrap`) for filesystem isolation and **socat** for network bridging. On macOS, uses **seatbelt** profiles.
+2. **`DockerSandboxBackend`** — runs commands inside ephemeral Docker containers. Fully wired in with file proxy for transparent read/edit/write operations.
 
 ### Backend Interface
 
@@ -51,14 +53,14 @@ Two backend classes exist:
 interface SandboxBackend {
   kind: string;
   checkDependencies(): { errors: string[]; warnings: string[] };
-  initialize(config: SandboxRuntimeConfig): Promise<void>;
-  wrapCommand(command: string): Promise<string>;
-  updateConfig(config: SandboxRuntimeConfig): void;
+  setConfig(config: SandboxRuntimeConfig): Promise<void>;
+  runCommand(command: string): Promise<string>;
+  updateConfig(config: SandboxRuntimeConfig): Promise<void>;
   reset(): Promise<void>;
 }
 ```
 
-`SandboxRuntimeBackend` is always instantiated. To swap in Docker later, replace the `new SandboxRuntimeBackend()` call sites with a factory or config-driven selection.
+Backend selection happens in `session-start.ts` and `sandbox-commands.ts` based on `pi.getFlag("sandbox-backend")`.
 
 ### Config Resolution (priority order)
 
@@ -106,7 +108,7 @@ Paths in config are resolved by `resolvePathForSandbox()` in `utils.ts`:
 
 ### Runtime Backend Mechanics (Linux)
 
-When `SandboxRuntimeBackend.wrapCommand(command)` calls `SandboxManager.wrapWithSandbox(command)`, it generates a `bwrap` command with:
+When `SandboxRuntimeBackend.runCommand(command)` calls `SandboxManager.wrapWithSandbox(command)`, it generates a `bwrap` command with:
 
 **Network isolation:**
 - `--unshare-net` — isolated network namespace (no network by default)
@@ -126,6 +128,28 @@ When `SandboxRuntimeBackend.wrapCommand(command)` calls `SandboxManager.wrapWith
 - Prevents sandboxed processes from creating Unix domain sockets
 - Skipped when binary unavailable (degraded mode)
 
+### Docker Backend
+
+`DockerSandboxBackend` in `sandbox-backend-docker.ts` is fully wired in. It:
+
+- Creates ephemeral containers per session with `--rm`
+- Mounts project root and `/tmp` into the container
+- Uses a bridge network (`pi-sandbox-net`) for network isolation
+- Registers containers with the Docker GC daemon for lazy cleanup
+
+**Docker File Proxy** (`handlers/docker-file-proxy.ts`):
+- Intercepts `read`, `edit`, `write` tool calls via `tool_call` event
+- Copies files from container to temp host files before read/edit
+- Redirects writes to temp files, then syncs back to container in `tool_result`
+- Replaces temp paths with original paths in tool results for full agent transparency
+- Uses a `pendingProxies` Map keyed by `toolCallId` to bridge `tool_call` → `tool_result` (since `ExtensionContext` is recreated per event)
+
+**Docker GC** (`docker-gc-client.ts` + `docker-gc-daemon.ts`):
+- Client registers container names with a socket-based daemon on session start
+- Daemon tracks active containers; cleanup only removes untracked ones
+- Daemon exits 5s after last client disconnects
+- Prevents premature cleanup of active containers
+
 ### Key Paths
 
 | Path | Purpose |
@@ -134,7 +158,10 @@ When `SandboxRuntimeBackend.wrapCommand(command)` calls `SandboxManager.wrapWith
 | `<cwd>/.pi/sandbox.json` | Project-local config (highest priority) |
 | `~/.pi/agent/sandbox.json` | Global config (fallback) |
 | `../sandbox-runtime/` | Symlinked sandbox-runtime package |
-| `../pi-sandbox/` | Separate Rust sidecar project (sandlock, not used by pi-bash) |
+| `~/.pi/agent/logs/docker-proxy.log` | Docker file proxy debug log |
+| `~/.pi/agent/logs/docker-sandbox.log` | Docker sandbox backend log |
+| `~/.pi/agent/logs/docker-gc.log` | Docker GC client/daemon log |
+| `~/.pi/agent/run/docker-gc.sock` | Docker GC daemon socket |
 
 ### Sandbox Limitations on Linux
 
@@ -144,21 +171,11 @@ When `SandboxRuntimeBackend.wrapCommand(command)` calls `SandboxManager.wrapWith
 - **bwrap creates mount point files** on the host for non-existent deny paths; these are cleaned up by `cleanupBwrapMountPoints()`
 - **`denyRead` blocks entire directories** — when `denyRead` lists top-level paths, those directories are hidden via `--tmpfs` mounts. Executables installed under those paths will report "command not found" even though they exist on the host. Check the sandbox config at `<cwd>/.pi/sandbox.json` or `~/.pi/agent/sandbox.json` to see which paths are denied, and add the needed path to `allowRead` or remove the parent from `denyRead`.
 
-### Docker Backend (stub, not wired in)
-
-`DockerSandboxBackend` class exists in `sandbox-backend.ts` but is not connected to the extension. It stubs out:
-- `checkDependencies()` — verifies `docker` CLI is available
-- `initialize()` — creates `pi-sandbox-net` bridge network
-- `wrapCommand()` — generates `docker run --rm` with cwd + /tmp mounts
-- `reset()` — removes the sandbox network
-
-To wire it in later: replace `new SandboxRuntimeBackend()` at the two call sites (`session-start.ts`, `sandbox-enable.ts`) with a factory or config-driven selection.
-
 ## State Management
 
 ### Module State (`state.ts`)
 
-- `app` — mutable container for sandbox enabled flag, active `SandboxBackend`, current config, task ID counter
+- `app` — mutable container for sandbox backend, current config, task ID counter
 - `tasks` — Map of active background tasks (persisted via session entries)
 - `lastLogPosition` — Map of log cursors per task (for incremental reading)
 - `dismissedIds` — Set of task IDs dismissed by user
@@ -182,8 +199,10 @@ Tests are in `tests/`. They import from `src/index.ts` which re-exports utilitie
 
 ## Dependencies
 
-- `bubblewrap` (`bwrap`) — filesystem sandboxing (Linux)
-- `socat` — network bridge (Linux)
-- `ripgrep` (`rg`) — expand glob deny patterns to concrete paths (Linux)
+- `bubblewrap` (`bwrap`) — filesystem sandboxing (Linux, runtime backend)
+- `socat` — network bridge (Linux, runtime backend)
+- `ripgrep` (`rg`) — expand glob deny patterns to concrete paths (Linux, runtime backend)
+- `docker` — container sandboxing (Docker backend)
 - `@anthropic-ai/sandbox-runtime` — sandbox orchestration (local symlink)
 - `@earendil-works/pi-coding-agent` — pi extension API
+- `typebox` — runtime type validation

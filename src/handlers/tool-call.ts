@@ -1,26 +1,23 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { appendFileSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
-import { homedir } from "node:os";
 import { app } from "../state";
-import { resolvePathForSandbox, isPathUnder } from "../utils";
+import { log, resolvePathForSandbox, isPathUnder } from "../utils";
 import { getEffectiveConfig } from "../sandbox-config";
 
-const LOG_FILE = join(homedir(), ".pi", "agent", "logs", "docker-proxy.log");
-
-function log(msg: string): void {
-	try {
-		mkdirSync(join(homedir(), ".pi", "agent", "logs"), { recursive: true });
-		appendFileSync(LOG_FILE, `[${new Date().toISOString()}] ${msg}\n`);
-	} catch { /* best effort */ }
-}
+/**
+ * Per-tool-call metadata bridging tool_call → tool_result.
+ *
+ * ExtensionContext is recreated for each event by ExtensionRunner.createContext(),
+ * so storing data on `ctx` in tool_call is lost by tool_result.
+ * We use a Map keyed by toolCallId instead, cleaned up in tool_result.
+ */
+const pendingProxies = new Map<string, { originalPath: string; tempPath: string | null }>();
 
 type ToolCallEvent = Parameters<Parameters<ExtensionAPI["on"]>[1]>[0];
 type ToolCallCtx = Parameters<Parameters<ExtensionAPI["on"]>[1]>[1];
 
 export function registerToolCallInterceptor(pi: ExtensionAPI) {
 	// Before tool execution: enforce path policy + proxy files for docker
-	pi.on("tool_call", async (event: ToolCallEvent, ctx: ToolCallCtx) => {
+	pi.on("tool_call", async (event: ToolCallEvent, _ctx: ToolCallCtx) => {
 		if (!event.input) return;
 
 		const tool = event.toolName;
@@ -73,11 +70,14 @@ export function registerToolCallInterceptor(pi: ExtensionAPI) {
 			return;
 		}
 
+		const toolCallId = event.toolCallId;
+
 		if (tool === "read") {
 			const result = proxy.copyToTemp(path);
 			if (result.kind === "temp") {
 				log(`read: redirecting ${path} → ${result.path}`);
 				input.path = result.path;
+				pendingProxies.set(toolCallId, { originalPath: path, tempPath: null });
 			} else {
 				return { block: true, reason: result.message };
 			}
@@ -87,7 +87,7 @@ export function registerToolCallInterceptor(pi: ExtensionAPI) {
 			const result = proxy.copyToTemp(path);
 			if (result.kind === "temp") {
 				input.path = result.path;
-				(ctx as any)._proxyOriginalPath = path;
+				pendingProxies.set(toolCallId, { originalPath: path, tempPath: null });
 			} else {
 				return { block: true, reason: result.message };
 			}
@@ -99,32 +99,46 @@ export function registerToolCallInterceptor(pi: ExtensionAPI) {
 			const tempPath = join(require("node:os").tmpdir(), `pi-docker-write-${Date.now()}`);
 			log(`write: redirecting ${path} → ${tempPath}`);
 			input.path = tempPath;
-			(ctx as any)._proxyOriginalPath = path;
-			(ctx as any)._proxyTempPath = tempPath;
+			pendingProxies.set(toolCallId, { originalPath: path, tempPath });
 		}
 	});
 
-	// After tool execution: sync modified files back to container
-	pi.on("tool_result", async (event: any, ctx: any) => {
+	// After tool execution: sync modified files back + restore path transparency
+	pi.on("tool_result", async (event: any, _ctx: any) => {
 		const tool = event.toolName;
-		if (tool !== "write" && tool !== "edit") return;
+		if (tool !== "read" && tool !== "write" && tool !== "edit") return;
 
-		// Clean up temp file even on error to prevent orphaned files
-		const tempPath = ctx?._proxyTempPath;
+		const toolCallId = event.toolCallId;
+		const proxyInfo = pendingProxies.get(toolCallId);
+		pendingProxies.delete(toolCallId); // always clean up
+
+		if (!proxyInfo) return;
+
+		const { originalPath, tempPath } = proxyInfo;
+
+		// Clean up explicit temp file (writes only) even on error
 		if (tempPath) {
 			try { require("node:fs").unlinkSync(tempPath); } catch {}
 		}
 
-		if (!app.dockerFileProxy || event.isError) return;
+		// For sync-back (writes and edits only, skip on error)
+		if (tool !== "read" && !event.isError && app.dockerFileProxy) {
+			app.dockerFileProxy.syncBack(originalPath, tempPath || null);
+		}
 
-		const originalPath = ctx?._proxyOriginalPath;
-		if (!originalPath) return;
-
-		// For writes, source is the temp file. For edits, source is tracked by proxy.
-		const ok = app.dockerFileProxy.syncBack(originalPath, null);
-		if (!ok) {
-			// Track failure — logged on next tool_call for human review
-			app.dockerSyncFailures.add(originalPath);
+		// Restore path transparency: replace proxy temp path with original in result text.
+		// This ensures the agent never sees /tmp/pi-docker-* paths in tool results.
+		// Safe because proxy paths follow a predictable pattern that won't appear in normal file content.
+		const proxyTemp = tempPath ?? event.input?.path;
+		if (proxyTemp && proxyTemp !== originalPath) {
+			return {
+				content: event.content.map((part: any) => {
+					if (part.type === "text" && part.text.includes(proxyTemp)) {
+						return { ...part, text: part.text.replace(proxyTemp, originalPath) };
+					}
+					return part;
+				}),
+			};
 		}
 	});
 }

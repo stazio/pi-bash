@@ -1,6 +1,19 @@
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+const DEFAULT_LOG_FILE = join(homedir(), ".pi", "agent", "logs", "docker-proxy.log");
+
+/** Best-effort debug logger shared across docker proxy, GC, and sandbox modules. */
+export function log(msg: string, options?: { prefix?: string; file?: string }): void {
+	try {
+		const logFile = options?.file ?? DEFAULT_LOG_FILE;
+		mkdirSync(dirname(logFile), { recursive: true });
+		const tagged = options?.prefix ? `[${options.prefix}] ${msg}` : msg;
+		appendFileSync(logFile, `[${new Date().toISOString()}] ${tagged}\n`);
+	} catch { /* best effort */ }
+}
 import {
 	tasks,
 	lastLogPosition,

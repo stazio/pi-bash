@@ -1,34 +1,26 @@
 import type { SandboxRuntimeConfig } from "@anthropic-ai/sandbox-runtime";
 import { spawn, type ChildProcess, execSync } from "node:child_process";
-import { appendFileSync } from "node:fs";
 import { join } from "node:path";
+import os from "node:os";
 import type { SandboxBackend } from "./sandbox-backend";
 import { ensureGarbageCollector } from "./docker-gc-client";
+import { log } from "./utils";
 
-import os from "node:os";
-import { mkdirSync } from "node:fs";
+const DOCKER_LOG = join(os.homedir(), ".pi", "agent", "logs", "docker-sandbox.log");
 
-const LOG_FILE = join(os.homedir(), ".pi", "agent", "logs", "docker-sandbox.log");
-
-function log(msg: string): void {
-	try {
-		mkdirSync(join(os.homedir(), ".pi", "agent", "logs"), { recursive: true });
-		const ts = new Date().toISOString();
-		appendFileSync(LOG_FILE, `[${ts}] ${msg}\n`);
-	} catch {
-		// logging is best-effort
-	}
+function dockerLog(msg: string): void {
+	log(msg, { file: DOCKER_LOG });
 }
 
 function run(cmd: string, opts?: Parameters<typeof execSync>[1]): void {
-	log(`docker> ${cmd}`);
+	dockerLog(`docker> ${cmd}`);
 	try {
 		execSync(cmd, opts);
 	} catch (e: any) {
 		const out = e.stdout?.toString().trim();
 		const err = e.stderr?.toString().trim();
 		const msg = e.message?.split("\n")[0] || String(e);
-		log(`docker> FAILED [${e.status || "?"}]: ${err || out || msg}`);
+		dockerLog(`docker> FAILED [${e.status || "?"}]: ${err || out || msg}`);
 		throw e;
 	}
 }
@@ -56,7 +48,7 @@ export class DockerSandboxBackend implements SandboxBackend {
 		} catch (e: any) {
 			const msg = e.stderr?.toString().trim() || e.stdout?.toString().trim() || e.message || String(e);
 			errors.push(`docker not available: ${msg}`);
-			log(`docker> checkDependencies failed: ${msg}`);
+			dockerLog(`docker> checkDependencies failed: ${msg}`);
 		}
 
 		return { errors, warnings };
@@ -140,7 +132,7 @@ export class DockerSandboxBackend implements SandboxBackend {
 					process.kill(pid, 0); // sends no signal, just checks existence
 				} catch {
 					// PID is dead — stop (if running) and remove the container
-					log(`docker> removing stale container ${name} (PID ${pid} dead, status: ${status})`);
+					dockerLog(`docker> removing stale container ${name} (PID ${pid} dead, status: ${status})`);
 					if (status.includes("Up")) {
 						try {
 							run(`docker stop -t 5 ${name}`, { stdio: "pipe", timeout: 15000 });
@@ -199,7 +191,7 @@ export class DockerSandboxBackend implements SandboxBackend {
 			run(`docker rename ${tempName} ${this.containerName}`, { stdio: "pipe", timeout: 5000 });
 		} catch (e) {
 			// Rollback: remove temp container, keep old one active
-			log(`docker> recreate failed, rolling back (removing ${tempName})`);
+			dockerLog(`docker> recreate failed, rolling back (removing ${tempName})`);
 			try { run(`docker rm -f ${tempName}`, { stdio: "pipe", timeout: 5000 }); } catch {}
 			throw e;
 		}
@@ -219,7 +211,7 @@ export class DockerSandboxBackend implements SandboxBackend {
 		}
 
 		const args = ["exec", "-i", containerId, "sh", "-c", command];
-		log(`docker> ${args.join(" ")}`);
+		dockerLog(`docker> ${args.join(" ")}`);
 
 		const proc = spawn("docker", args, {
 			cwd,
@@ -282,7 +274,7 @@ export class DockerSandboxBackend implements SandboxBackend {
 		const deadline = Date.now() + timeoutMs;
 		while (Date.now() < deadline) {
 			const cmd = `docker inspect ${name} --format '{{.State.Running}}'`;
-			log(`docker> ${cmd}`);
+			dockerLog(`docker> ${cmd}`);
 			try {
 				const output = execSync(cmd, {
 					stdio: "pipe",
@@ -291,7 +283,7 @@ export class DockerSandboxBackend implements SandboxBackend {
 				}).trim();
 				if (output === "true") return;
 			} catch (e: any) {
-				log(`docker> inspect failed: ${e.stderr?.toString().trim() || e.message}`);
+				dockerLog(`docker> inspect failed: ${e.stderr?.toString().trim() || e.message}`);
 			}
 			await new Promise((r) => setTimeout(r, 200));
 		}

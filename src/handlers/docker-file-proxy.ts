@@ -1,16 +1,8 @@
 import { execSync } from "node:child_process";
-import { appendFileSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tmpdir, homedir } from "node:os";
-
-const LOG_FILE = join(homedir(), ".pi", "agent", "logs", "docker-proxy.log");
-
-function log(msg: string): void {
-	try {
-		mkdirSync(join(homedir(), ".pi", "agent", "logs"), { recursive: true });
-		appendFileSync(LOG_FILE, `[${new Date().toISOString()}] ${msg}\n`);
-	} catch { /* best effort */ }
-}
+import { tmpdir } from "node:os";
+import { log } from "../utils";
 
 /**
  * Result of copyToTemp — two states:

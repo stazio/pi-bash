@@ -16,15 +16,9 @@
 		"@earendil-works/pi-coding-agent": "^0.75.5",
 		"@earendil-works/pi-tui": "^0.75.5",
 		"@pondwader/socks5-server": "^1.0.10",
-		"commander": "^14.0.3",
-		"node-forge": "^1.4.0",
-		"shell-quote": "^1.8.4",
-		"typebox": "^1.1.38",
-		"zod": "^4.4.3"
+		"typebox": "^1.1.38"
 	},
 	"devDependencies": {
-		"@grpc/grpc-js": "^1.14.4",
-		"@grpc/proto-loader": "^0.8.1",
 		"@types/node": "^25.9.1",
 		"vitest": "^4.1.7"
 	}

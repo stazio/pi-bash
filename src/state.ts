@@ -30,7 +30,6 @@ export const app = {
 	sandboxBackend: null as SandboxBackend | null,
 	currentSandboxConfig: null as SandboxRuntimeConfig | null,
 	dockerFileProxy: null as DockerFileProxy | null,
-	dockerSyncFailures: new Set<string>(), // paths that failed to sync back to container
 	taskIdCounter: 0,
 };
 
@@ -42,14 +41,6 @@ export const sessionPermissions = {
 	allowRead: new Set<string>(),
 	allowWrite: new Set<string>(),
 };
-
-// Convenience accessors (read-only aliases for `app` scalar fields)
-export function setSandboxBackend(v: SandboxBackend | null) { app.sandboxBackend = v; }
-export function getSandboxBackend() { return app.sandboxBackend; }
-export function setCurrentSandboxConfig(v: SandboxRuntimeConfig | null) { app.currentSandboxConfig = v; }
-export function getCurrentSandboxConfig() { return app.currentSandboxConfig; }
-export function getTaskIdCounter() { return app.taskIdCounter; }
-export function setTaskIdCounter(v: number) { app.taskIdCounter = v; }
 
 export function nextId(): string {
 	app.taskIdCounter++;

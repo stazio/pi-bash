@@ -1,22 +1,20 @@
 import { connect, type Socket } from "node:net";
 import { spawn } from "node:child_process";
-import { unlinkSync, mkdirSync, appendFileSync, existsSync } from "node:fs";
+import { unlinkSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import os from "node:os";
+import { log } from "./utils";
 
 const RUN_DIR = join(os.homedir(), ".pi", "agent", "run");
 const SOCKET_PATH = join(RUN_DIR, "docker-gc.sock");
-const LOG_FILE = join(os.homedir(), ".pi", "agent", "logs", "docker-gc.log");
+const GC_LOG = join(os.homedir(), ".pi", "agent", "logs", "docker-gc.log");
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DAEMON_SCRIPT = join(__dirname, "docker-gc-daemon.ts");
 
-function log(msg: string): void {
-    try {
-        mkdirSync(join(os.homedir(), ".pi", "agent", "logs"), { recursive: true });
-        appendFileSync(LOG_FILE, `[${new Date().toISOString()}] [gc-client] ${msg}\n`);
-    } catch {}
+function gcLog(msg: string): void {
+	log(msg, { prefix: "gc-client", file: GC_LOG });
 }
 
 let gcStartAttempted = false;
@@ -27,36 +25,36 @@ export function pingGarbageCollector(): boolean {
         const s = connect(SOCKET_PATH);
         s.on("error", () => {});
         s.destroy();
-        log("ping: daemon is alive");
+        gcLog("ping: daemon is alive");
         return true;
     } catch {
-        log("ping: daemon not alive");
-        try { unlinkSync(SOCKET_PATH); log("ping: removed stale socket"); } catch {}
+        gcLog("ping: daemon not alive");
+        try { unlinkSync(SOCKET_PATH); gcLog("ping: removed stale socket"); } catch {}
         return false;
     }
 }
 
 export function ensureGarbageCollector(containerName: string): void {
     if (gcStartAttempted) {
-        log(`ensureGarbageCollector: already attempted, skipping`);
+        gcLog(`ensureGarbageCollector: already attempted, skipping`);
         return;
     }
     gcStartAttempted = true;
-    log(`ensureGarbageCollector: container=${containerName}`);
+    gcLog(`ensureGarbageCollector: container=${containerName}`);
 
     if (tryConnect(containerName)) return;
 
-    log(`spawning daemon: npx tsx ${DAEMON_SCRIPT}`);
+    gcLog(`spawning daemon: npx tsx ${DAEMON_SCRIPT}`);
     const gc = spawn("npx", ["tsx", DAEMON_SCRIPT], {
         stdio: ["ignore", "ignore", "pipe"],
         detached: true,
         uid: process.getuid?.(),
         gid: process.getgid?.(),
     });
-    log(`spawned PID ${gc.pid}`);
-    gc.stderr?.on("data", (d) => log(`spawn stderr: ${d.toString().trim()}`));
-    gc.on("error", (e) => log(`spawn error: ${e.message}`));
-    gc.on("exit", (code, sig) => log(`spawn exited: code=${code} sig=${sig}`));
+    gcLog(`spawned PID ${gc.pid}`);
+    gc.stderr?.on("data", (d) => gcLog(`spawn stderr: ${d.toString().trim()}`));
+    gc.on("error", (e) => gcLog(`spawn error: ${e.message}`));
+    gc.on("exit", (code, sig) => gcLog(`spawn exited: code=${code} sig=${sig}`));
     gc.unref();
 
     // npx tsx is slow to start (~3s). Retry connecting for up to 10s.
@@ -65,26 +63,26 @@ export function ensureGarbageCollector(containerName: string): void {
     const retryInterval = 500;
     const retryTimer = setInterval(() => {
         attempts++;
-        log(`connect attempt ${attempts}/${maxAttempts}`);
+        gcLog(`connect attempt ${attempts}/${maxAttempts}`);
         if (tryConnect(containerName)) {
             clearInterval(retryTimer);
             return;
         }
         if (attempts >= maxAttempts) {
             clearInterval(retryTimer);
-            log(`daemon failed to start after ${maxAttempts} attempts, container ${containerName} unregistered`);
+            gcLog(`daemon failed to start after ${maxAttempts} attempts, container ${containerName} unregistered`);
         }
     }, retryInterval);
 }
 
 function tryConnect(containerName: string): boolean {
     if (!existsSync(SOCKET_PATH)) {
-        log(`tryConnect: socket file does not exist`);
+        gcLog(`tryConnect: socket file does not exist`);
         return false;
     }
 
     try {
-        log(`tryConnect: connecting to ${SOCKET_PATH}`);
+        gcLog(`tryConnect: connecting to ${SOCKET_PATH}`);
         const s = connect(SOCKET_PATH);
 
         const cleanup = () => {
@@ -92,22 +90,22 @@ function tryConnect(containerName: string): boolean {
         };
 
         s.on("error", (err) => {
-            log(`tryConnect: socket error: ${err.message}`);
+            gcLog(`tryConnect: socket error: ${err.message}`);
             cleanup();
         });
 
         s.on("connect", () => {
-            log(`tryConnect: connection established`);
+            gcLog(`tryConnect: connection established`);
             const payload = containerName + "\n";
-            log(`tryConnect: writing ${JSON.stringify(payload)}`);
+            gcLog(`tryConnect: writing ${JSON.stringify(payload)}`);
             s.write(payload);
-            log(`tryConnect: registered ${containerName}`);
+            gcLog(`tryConnect: registered ${containerName}`);
         });
 
         gcSocket = s;
         return true;
     } catch (e) {
-        log(`tryConnect: failed: ${e instanceof Error ? e.message : e}`);
+        gcLog(`tryConnect: failed: ${e instanceof Error ? e.message : e}`);
         return false;
     }
 }

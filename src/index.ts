@@ -31,10 +31,7 @@ import { registerSessionShutdown } from "./handlers/session-shutdown";
 import { registerToolCallInterceptor } from "./handlers/tool-call";
 
 // Commands
-import { registerSandboxStatusCommand } from "./commands/sandbox-status";
-import { registerSandboxEnableCommand } from "./commands/sandbox-enable";
-import { registerSandboxDisableCommand } from "./commands/sandbox-disable";
-import { registerSandboxClearCommand } from "./commands/sandbox-clear";
+import { registerSandboxCommands } from "./commands/sandbox-commands";
 
 export default function (pi: ExtensionAPI) {
 	pi.registerFlag("no-sandbox", {
@@ -63,10 +60,7 @@ export default function (pi: ExtensionAPI) {
 	registerSandboxAskTool(pi);
 
 	// Commands
-	registerSandboxStatusCommand(pi);
-	registerSandboxEnableCommand(pi);
-	registerSandboxDisableCommand(pi);
-	registerSandboxClearCommand(pi);
+	registerSandboxCommands(pi);
 }
 
 // Re-exported for testing — matches original index.ts exports exactly
